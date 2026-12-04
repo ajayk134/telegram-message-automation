@@ -65,6 +65,7 @@ export function DataTable<TData>({
   const [globalFilter, setGlobalFilter] = React.useState("");
   const [columnVisibility, setColumnVisibility] = React.useState<VisibilityState>({});
   const [rowSelection, setRowSelection] = React.useState<RowSelectionState>({});
+  const [pagination, setPagination] = React.useState({ pageIndex: 0, pageSize });
 
   const allColumns = React.useMemo<ColumnDef<TData, any>[]>(() => {
     if (!enableSelection) return columns;
@@ -90,11 +91,12 @@ export function DataTable<TData>({
   const table = useReactTable({
     data,
     columns: allColumns,
-    state: { sorting, globalFilter, columnVisibility, rowSelection },
+    state: { sorting, globalFilter, columnVisibility, rowSelection, pagination },
     onSortingChange: setSorting,
     onGlobalFilterChange: setGlobalFilter,
     onColumnVisibilityChange: setColumnVisibility,
     onRowSelectionChange: setRowSelection,
+    onPaginationChange: setPagination,
     enableRowSelection: enableSelection,
     getCoreRowModel: getCoreRowModel(),
     getSortedRowModel: getSortedRowModel(),
@@ -102,7 +104,9 @@ export function DataTable<TData>({
     getPaginationRowModel: getPaginationRowModel(),
     globalFilterFn: (row, _id, value) => JSON.stringify(row.original).toLowerCase().includes(String(value).toLowerCase()),
     getRowId,
-    initialState: { pagination: { pageSize } },
+    // Polling refreshes hand us a new `data` array; don't treat that as a
+    // navigation event. Page resets on search/sort are handled below.
+    autoResetPageIndex: false,
   });
 
   const selectedRows = table.getSelectedRowModel().rows.map((r) => r.original);
@@ -119,6 +123,19 @@ export function DataTable<TData>({
 
   const rows = table.getRowModel().rows;
   const total = table.getFilteredRowModel().rows.length;
+  const pageCount = Math.max(1, Math.ceil(total / pageSize));
+
+  // Jump back to the first page when the user searches or re-sorts...
+  React.useEffect(() => {
+    setPagination((p) => (p.pageIndex === 0 ? p : { ...p, pageIndex: 0 }));
+  }, [globalFilter, sorting]);
+
+  // ...but keep the current page across background refreshes, and clamp it so
+  // a shrinking dataset can never leave the user on an empty page.
+  React.useEffect(() => {
+    setPagination((p) => (p.pageIndex > pageCount - 1 ? { ...p, pageIndex: pageCount - 1 } : p));
+  }, [pageCount]);
+
   const pad = dense ? "px-3 py-2" : "px-4 py-3";
 
   return (
