@@ -38,6 +38,9 @@ async def init_db() -> None:
         # Scheduling config moved to Campaign; remove the old per-account columns.
         for column in _LEGACY_ACCOUNT_COLUMNS:
             await conn.execute(text(f'ALTER TABLE telegram_accounts DROP COLUMN IF EXISTS "{column}"'))
+        # Global campaign batches (idempotent add for existing databases).
+        await conn.execute(text("ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS batch_id VARCHAR(64)"))
+        await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_campaigns_batch_id ON campaigns (batch_id)"))
 
 
 _LEGACY_ACCOUNT_COLUMNS = (

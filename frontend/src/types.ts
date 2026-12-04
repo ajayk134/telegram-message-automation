@@ -50,6 +50,7 @@ export interface Campaign {
   id: number;
   account_id: number;
   account_name: string;
+  batch_id?: string | null;
   name: string;
   status: string;
   min_interval_seconds: number;

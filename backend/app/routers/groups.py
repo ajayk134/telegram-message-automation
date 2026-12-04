@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from .. import activity
 from ..db import get_db
 from ..models import GroupTarget, PendingOperation, TelegramAccount
-from ..schemas import GroupCreate, GroupOut, GroupUpdate
+from ..schemas import BulkGroupCreate, GroupCreate, GroupOut, GroupUpdate
 from ..security import require_csrf
 from ..telegram.util import display_link, parse_link
 
@@ -67,6 +67,62 @@ async def create_group(
     await db.commit()
     await activity.record("group_added", f"Group added: {normalized}", account_id=account_id, group_id=group.id)
     return group
+
+
+@router.post("/groups/bulk")
+async def bulk_create_groups(
+    payload: BulkGroupCreate, db: AsyncSession = Depends(get_db), _=Depends(require_csrf)
+):
+    """Add one group link to all accounts, or to a selected subset."""
+    parsed = parse_link(payload.link)
+    if parsed.kind == "invalid":
+        raise HTTPException(status_code=400, detail="Unrecognised group link")
+    normalized = display_link(parsed, payload.link.strip())
+
+    stmt = select(TelegramAccount)
+    if payload.account_ids:
+        stmt = stmt.where(TelegramAccount.id.in_(payload.account_ids))
+    accounts = (await db.execute(stmt)).scalars().all()
+    if not accounts:
+        raise HTTPException(status_code=400, detail="No matching accounts")
+
+    created = 0
+    skipped = 0
+    details = []
+    for account in accounts:
+        existing = (
+            await db.execute(
+                select(GroupTarget).where(
+                    GroupTarget.account_id == account.id, GroupTarget.link == normalized
+                )
+            )
+        ).scalar_one_or_none()
+        if existing:
+            skipped += 1
+            details.append(
+                {"account_id": account.id, "account": account.name, "group_id": existing.id, "status": "exists"}
+            )
+            continue
+        group = GroupTarget(
+            account_id=account.id,
+            link=normalized,
+            join_authorized=payload.join_authorized,
+            kind="invite" if parsed.kind == "invite" else "unknown",
+        )
+        db.add(group)
+        await db.flush()
+        db.add(PendingOperation(account_id=account.id, group_id=group.id, op_type="check_membership"))
+        created += 1
+        details.append(
+            {"account_id": account.id, "account": account.name, "group_id": group.id, "status": "added"}
+        )
+    await db.commit()
+    await activity.record(
+        "groups_bulk_added",
+        f"Group {normalized} added to {created} account(s)",
+        meta={"created": created, "skipped": skipped},
+    )
+    return {"created": created, "skipped": skipped, "accounts": len(accounts), "details": details}
 
 
 @router.patch("/groups/{group_id}", response_model=GroupOut)

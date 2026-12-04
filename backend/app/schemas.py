@@ -134,6 +134,64 @@ class GroupCreate(BaseModel):
         return v
 
 
+class BulkGroupCreate(BaseModel):
+    """Add one group link to all accounts, or to a selected subset."""
+
+    link: str = Field(min_length=3, max_length=512)
+    account_ids: Optional[List[int]] = None
+    join_authorized: bool = False
+
+    @field_validator("link")
+    @classmethod
+    def _link(cls, v: str) -> str:
+        v = (v or "").strip()
+        if not (v.startswith("@") or "t.me/" in v or v.startswith("+") or v.startswith("https://")):
+            raise ValueError("Provide a public link, @username, or private invite link")
+        return v
+
+
+class BulkCampaignCreate(BaseModel):
+    """Create one campaign per account from shared messages and group links."""
+
+    name: str = Field(min_length=1, max_length=160)
+    account_ids: Optional[List[int]] = None
+    messages: List[str] = Field(default_factory=list)
+    group_links: List[str] = Field(default_factory=list)
+    min_interval_seconds: int = Field(default=60, ge=5, le=86400)
+    max_interval_seconds: int = Field(default=180, ge=5, le=172800)
+    daily_limit: int = Field(default=50, ge=1, le=5000)
+    operating_hours_start: str = "00:00"
+    operating_hours_end: str = "23:59"
+    timezone: str = Field(default="UTC", max_length=64)
+    randomize_messages: bool = True
+    randomize_order: bool = False
+    auto_start: bool = False
+
+    @field_validator("messages")
+    @classmethod
+    def _messages(cls, v: List[str]) -> List[str]:
+        cleaned = [m.strip() for m in v if (m or "").strip()]
+        if not cleaned:
+            raise ValueError("At least one message is required")
+        for m in cleaned:
+            if len(m) > 4096:
+                raise ValueError("Each message must be 4096 characters or fewer")
+        return cleaned
+
+    @field_validator("group_links")
+    @classmethod
+    def _links(cls, v: List[str]) -> List[str]:
+        cleaned = [g.strip() for g in v if (g or "").strip()]
+        if not cleaned:
+            raise ValueError("At least one group link is required")
+        return cleaned
+
+    @field_validator("operating_hours_start", "operating_hours_end")
+    @classmethod
+    def _times(cls, v: str) -> str:
+        return _validate_time(v)
+
+
 class GroupUpdate(BaseModel):
     join_authorized: Optional[bool] = None
 
@@ -200,6 +258,7 @@ class CampaignOut(BaseModel):
     id: int
     account_id: int
     account_name: str
+    batch_id: Optional[str] = None
     name: str
     status: str
     min_interval_seconds: int

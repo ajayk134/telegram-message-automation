@@ -12,6 +12,7 @@ export default function Groups() {
   const [groups, setGroups] = useState<Group[]>([]);
   const [loading, setLoading] = useState(true);
   const [addOpen, setAddOpen] = useState(false);
+  const [bulkOpen, setBulkOpen] = useState(false);
   const [toDelete, setToDelete] = useState<Group | null>(null);
 
   useEffect(() => {
@@ -76,6 +77,9 @@ export default function Groups() {
             ))}
           </select>
           <Button onClick={() => setAddOpen(true)} disabled={accountId === null}>+ Add group</Button>
+          <Button variant="ghost" onClick={() => setBulkOpen(true)} disabled={accounts.length === 0}>
+            Add to accounts
+          </Button>
         </div>
       </div>
 
@@ -130,6 +134,17 @@ export default function Groups() {
           notify={notify}
         />
       )}
+
+      <BulkAddGroupModal
+        open={bulkOpen}
+        accounts={accounts}
+        onClose={() => setBulkOpen(false)}
+        onSaved={() => {
+          setBulkOpen(false);
+          load();
+        }}
+        notify={notify}
+      />
 
       <ConfirmDialog
         open={!!toDelete}
@@ -191,6 +206,104 @@ function AddGroupModal({
       <div className="mt-6 flex justify-end gap-2">
         <Button variant="ghost" onClick={onClose}>Cancel</Button>
         <Button onClick={save} loading={busy} disabled={link.length < 3}>Add group</Button>
+      </div>
+    </Modal>
+  );
+}
+
+function BulkAddGroupModal({
+  open,
+  accounts,
+  onClose,
+  onSaved,
+  notify,
+}: {
+  open: boolean;
+  accounts: Account[];
+  onClose: () => void;
+  onSaved: () => void;
+  notify: (k: "success" | "error" | "info", t: string) => void;
+}) {
+  const [link, setLink] = useState("");
+  const [allAccounts, setAllAccounts] = useState(true);
+  const [selected, setSelected] = useState<number[]>([]);
+  const [authorized, setAuthorized] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const toggle = (id: number) =>
+    setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
+
+  const save = async () => {
+    setBusy(true);
+    try {
+      const res = await api.post<{ created: number; skipped: number; accounts: number }>(
+        "/api/groups/bulk",
+        { link, account_ids: allAccounts ? null : selected, join_authorized: authorized },
+      );
+      notify(
+        "success",
+        `Added to ${res.created} account(s)${res.skipped ? `, ${res.skipped} already had it` : ""}`,
+      );
+      onSaved();
+      setLink("");
+      setSelected([]);
+      setAuthorized(false);
+    } catch (e) {
+      notify("error", e instanceof Error ? e.message : "Could not add group");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal open={open} onClose={onClose} title="Add group to accounts" wide>
+      <Field label="Group link" hint="Examples: @username, https://t.me/name, or a private https://t.me/+invite link">
+        <input className="input" value={link} onChange={(e) => setLink(e.target.value)} autoFocus />
+      </Field>
+
+      <div className="mt-4">
+        <p className="label">Accounts</p>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => setAllAccounts(true)}
+            className={`rounded-lg px-3 py-1.5 text-sm ${allAccounts ? "bg-brand-600 text-white" : "border border-slate-200 dark:border-slate-700"}`}
+          >
+            All accounts ({accounts.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setAllAccounts(false)}
+            className={`rounded-lg px-3 py-1.5 text-sm ${!allAccounts ? "bg-brand-600 text-white" : "border border-slate-200 dark:border-slate-700"}`}
+          >
+            Selected accounts
+          </button>
+        </div>
+        {!allAccounts && (
+          <div className="mt-2 max-h-40 space-y-1 overflow-y-auto rounded-lg border border-slate-200 p-2 dark:border-slate-800">
+            {accounts.map((a) => (
+              <label key={a.id} className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={selected.includes(a.id)} onChange={() => toggle(a.id)} />
+                {a.name}
+              </label>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div className="mt-4">
+        <Toggle checked={authorized} onChange={setAuthorized} label="I authorise joining this group where permitted" />
+      </div>
+
+      <div className="mt-6 flex justify-end gap-2">
+        <Button variant="ghost" onClick={onClose}>Cancel</Button>
+        <Button
+          onClick={save}
+          loading={busy}
+          disabled={link.length < 3 || (!allAccounts && selected.length === 0)}
+        >
+          Add to accounts
+        </Button>
       </div>
     </Modal>
   );

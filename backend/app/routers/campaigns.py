@@ -1,6 +1,7 @@
 """Campaign CRUD and lifecycle control."""
 from __future__ import annotations
 
+import uuid
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -16,11 +17,13 @@ from ..models import (
     CampaignTarget,
     GroupTarget,
     Message,
+    PendingOperation,
     SendJob,
     TelegramAccount,
 )
-from ..schemas import CampaignCreate, CampaignOut, CampaignTargetOut, CampaignUpdate
+from ..schemas import BulkCampaignCreate, CampaignCreate, CampaignOut, CampaignTargetOut, CampaignUpdate
 from ..security import require_csrf
+from ..telegram.util import display_link, parse_link
 
 router = APIRouter(prefix="/api/campaigns", tags=["campaigns"])
 
@@ -68,6 +71,7 @@ async def _serialize(db: AsyncSession, campaign: Campaign) -> dict:
         "id": campaign.id,
         "account_id": campaign.account_id,
         "account_name": account.name if account else "—",
+        "batch_id": campaign.batch_id,
         "name": campaign.name,
         "status": campaign.status,
         "min_interval_seconds": campaign.min_interval_seconds,
@@ -136,6 +140,55 @@ async def _set_relations(db: AsyncSession, campaign: Campaign, message_ids, grou
                 await db.delete(target)
 
 
+async def _ensure_messages(db: AsyncSession, account_id: int, texts) -> list[int]:
+    """Reuse existing messages with identical text, otherwise create them."""
+    ids: list[int] = []
+    for text in texts:
+        existing = (
+            await db.execute(
+                select(Message).where(Message.account_id == account_id, Message.text == text)
+            )
+        ).scalar_one_or_none()
+        if existing:
+            ids.append(existing.id)
+        else:
+            message = Message(account_id=account_id, text=text)
+            db.add(message)
+            await db.flush()
+            ids.append(message.id)
+    return ids
+
+
+async def _ensure_groups(db: AsyncSession, account_id: int, links) -> list[int]:
+    """Reuse existing group targets for a link, otherwise create + queue a check."""
+    ids: list[int] = []
+    for raw in links:
+        parsed = parse_link(raw)
+        if parsed.kind == "invalid":
+            continue
+        normalized = display_link(parsed, raw)
+        existing = (
+            await db.execute(
+                select(GroupTarget).where(
+                    GroupTarget.account_id == account_id, GroupTarget.link == normalized
+                )
+            )
+        ).scalar_one_or_none()
+        if existing:
+            ids.append(existing.id)
+            continue
+        group = GroupTarget(
+            account_id=account_id,
+            link=normalized,
+            kind="invite" if parsed.kind == "invite" else "unknown",
+        )
+        db.add(group)
+        await db.flush()
+        db.add(PendingOperation(account_id=account_id, group_id=group.id, op_type="check_membership"))
+        ids.append(group.id)
+    return ids
+
+
 @router.get("", response_model=list[CampaignOut])
 async def list_campaigns(
     account_id: int | None = None, db: AsyncSession = Depends(get_db), _=Depends(require_csrf)
@@ -173,6 +226,140 @@ async def create_campaign(payload: CampaignCreate, db: AsyncSession = Depends(ge
     await db.refresh(campaign)
     await activity.record("campaign_created", f"Campaign '{campaign.name}' created", account_id=account.id, campaign_id=campaign.id)
     return await _serialize(db, campaign)
+
+
+@router.post("/bulk")
+async def bulk_create_campaigns(
+    payload: BulkCampaignCreate, db: AsyncSession = Depends(get_db), _=Depends(require_csrf)
+):
+    """Create one campaign per account from shared messages and group links."""
+    stmt = select(TelegramAccount)
+    if payload.account_ids:
+        stmt = stmt.where(TelegramAccount.id.in_(payload.account_ids))
+    accounts = (await db.execute(stmt)).scalars().all()
+    if not accounts:
+        raise HTTPException(status_code=400, detail="No matching accounts")
+
+    batch_id = uuid.uuid4().hex
+    now = datetime.now(timezone.utc)
+    created = []
+    warnings = []
+    for account in accounts:
+        message_ids = await _ensure_messages(db, account.id, payload.messages)
+        group_ids = await _ensure_groups(db, account.id, payload.group_links)
+        if not group_ids:
+            warnings.append(f"{account.name}: no valid group links")
+            continue
+        auto_start = payload.auto_start and account.status == "connected"
+        if payload.auto_start and not auto_start:
+            warnings.append(f"{account.name}: created as draft (account not connected)")
+        campaign = Campaign(
+            account_id=account.id,
+            batch_id=batch_id,
+            name=payload.name,
+            status="running" if auto_start else "draft",
+            min_interval_seconds=payload.min_interval_seconds,
+            max_interval_seconds=max(payload.max_interval_seconds, payload.min_interval_seconds),
+            daily_limit=payload.daily_limit,
+            operating_hours_start=payload.operating_hours_start,
+            operating_hours_end=payload.operating_hours_end,
+            timezone=payload.timezone,
+            randomize_messages=payload.randomize_messages,
+            randomize_order=payload.randomize_order,
+            started_at=now if auto_start else None,
+        )
+        db.add(campaign)
+        await db.flush()
+        for message_id in message_ids:
+            db.add(CampaignMessage(campaign_id=campaign.id, message_id=message_id))
+        for group_id in group_ids:
+            db.add(
+                CampaignTarget(
+                    campaign_id=campaign.id,
+                    group_id=group_id,
+                    next_run_at=now if auto_start else None,
+                )
+            )
+        created.append(
+            {
+                "campaign_id": campaign.id,
+                "account_id": account.id,
+                "account": account.name,
+                "status": campaign.status,
+            }
+        )
+    await db.commit()
+    await activity.record(
+        "campaigns_bulk_created",
+        f"Global campaign '{payload.name}' created for {len(created)} account(s)",
+        meta={"batch_id": batch_id, "accounts": len(accounts)},
+    )
+    return {"batch_id": batch_id, "created": len(created), "campaigns": created, "warnings": warnings}
+
+
+@router.get("/batches")
+async def list_batches(db: AsyncSession = Depends(get_db), _=Depends(require_csrf)):
+    rows = (
+        await db.execute(
+            select(Campaign).where(Campaign.batch_id.is_not(None)).order_by(Campaign.id.desc())
+        )
+    ).scalars().all()
+    batches: dict[str, dict] = {}
+    for campaign in rows:
+        batch = batches.setdefault(
+            campaign.batch_id,
+            {
+                "batch_id": campaign.batch_id,
+                "name": campaign.name,
+                "total": 0,
+                "running": 0,
+                "paused": 0,
+                "stopped": 0,
+                "draft": 0,
+            },
+        )
+        batch["total"] += 1
+        if campaign.status in batch:
+            batch[campaign.status] += 1
+    return list(batches.values())
+
+
+@router.post("/batch/{batch_id}/{action}")
+async def batch_action(
+    batch_id: str, action: str, db: AsyncSession = Depends(get_db), _=Depends(require_csrf)
+):
+    if action not in ("start", "pause", "resume", "stop"):
+        raise HTTPException(status_code=400, detail="Invalid action")
+    campaigns = (
+        await db.execute(select(Campaign).where(Campaign.batch_id == batch_id))
+    ).scalars().all()
+    if not campaigns:
+        raise HTTPException(status_code=404, detail="Batch not found")
+    now = datetime.now(timezone.utc)
+    for campaign in campaigns:
+        if action in ("start", "resume"):
+            campaign.status = "running"
+            if action == "start":
+                campaign.started_at = now
+            targets = (
+                await db.execute(select(CampaignTarget).where(CampaignTarget.campaign_id == campaign.id))
+            ).scalars().all()
+            for target in targets:
+                if target.next_run_at is None:
+                    target.next_run_at = now
+        elif action == "pause":
+            campaign.status = "paused"
+            campaign.paused_at = now
+        else:
+            campaign.status = "stopped"
+            campaign.stopped_at = now
+    await db.commit()
+    await activity.record(
+        "campaign_batch_action",
+        f"Global campaign batch {action} ({len(campaigns)} accounts)",
+        meta={"batch_id": batch_id, "action": action},
+    )
+    return {"ok": True, "batch_id": batch_id, "updated": len(campaigns), "action": action}
 
 
 @router.get("/{campaign_id}", response_model=CampaignOut)

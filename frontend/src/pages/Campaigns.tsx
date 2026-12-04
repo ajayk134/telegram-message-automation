@@ -5,20 +5,37 @@ import { useApp } from "../store";
 import type { Account, Campaign, CampaignTarget, Group, Message } from "../types";
 import { fmtRelative } from "../utils";
 
+interface Batch {
+  batch_id: string;
+  name: string;
+  total: number;
+  running: number;
+  paused: number;
+  stopped: number;
+  draft: number;
+}
+
 export default function Campaigns() {
   const { notify } = useApp();
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
   const [loading, setLoading] = useState(true);
   const [editor, setEditor] = useState<Campaign | "new" | null>(null);
+  const [globalOpen, setGlobalOpen] = useState(false);
+  const [batches, setBatches] = useState<Batch[]>([]);
   const [targetsFor, setTargetsFor] = useState<Campaign | null>(null);
   const [toDelete, setToDelete] = useState<Campaign | null>(null);
 
   const load = async () => {
     try {
-      const [a, c] = await Promise.all([api.get<Account[]>("/api/accounts"), api.get<Campaign[]>("/api/campaigns")]);
+      const [a, c, b] = await Promise.all([
+        api.get<Account[]>("/api/accounts"),
+        api.get<Campaign[]>("/api/campaigns"),
+        api.get<Batch[]>("/api/campaigns/batches"),
+      ]);
       setAccounts(a);
       setCampaigns(c);
+      setBatches(b);
     } finally {
       setLoading(false);
     }
@@ -48,6 +65,16 @@ export default function Campaigns() {
     load();
   };
 
+  const batchAction = async (batchId: string, action: string) => {
+    try {
+      const res = await api.post<{ updated: number }>(`/api/campaigns/batch/${batchId}/${action}`);
+      notify("success", `${action === "start" ? "Started" : action === "pause" ? "Paused" : action === "resume" ? "Resumed" : "Stopped"} ${res.updated} campaign(s)`);
+      load();
+    } catch (e) {
+      notify("error", e instanceof Error ? e.message : "Batch action failed");
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -55,8 +82,35 @@ export default function Campaigns() {
           <h1 className="text-xl font-semibold">Campaigns</h1>
           <p className="text-sm text-slate-400">Independent sending configuration per Telegram account</p>
         </div>
-        <Button onClick={() => setEditor("new")} disabled={accounts.length === 0}>+ New campaign</Button>
+        <Button variant="ghost" onClick={() => setEditor("new")} disabled={accounts.length === 0}>+ New campaign</Button>
+        <Button onClick={() => setGlobalOpen(true)} disabled={accounts.length === 0}>Global campaign</Button>
       </div>
+
+      {batches.length > 0 && (
+        <Card>
+          <h2 className="mb-3 text-sm font-semibold">Global campaigns</h2>
+          <div className="space-y-2">
+            {batches.map((b) => (
+              <div
+                key={b.batch_id}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 p-2.5 text-sm dark:border-slate-800"
+              >
+                <div>
+                  <span className="font-medium">{b.name}</span>
+                  <span className="ml-2 text-xs text-slate-400">
+                    {b.total} accounts · {b.running} running · {b.paused} paused
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  <Button variant="ghost" onClick={() => batchAction(b.batch_id, "start")}>Start all</Button>
+                  <Button variant="ghost" onClick={() => batchAction(b.batch_id, "pause")}>Pause all</Button>
+                  <Button variant="ghost" onClick={() => batchAction(b.batch_id, "stop")}>Stop all</Button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
 
       {accounts.length === 0 && <Card><Empty text="Add a Telegram account before creating campaigns." /></Card>}
 
@@ -116,6 +170,18 @@ export default function Campaigns() {
           onClose={() => setEditor(null)}
           onSaved={() => {
             setEditor(null);
+            load();
+          }}
+          notify={notify}
+        />
+      )}
+
+      {globalOpen && (
+        <GlobalCampaignModal
+          accounts={accounts}
+          onClose={() => setGlobalOpen(false)}
+          onSaved={() => {
+            setGlobalOpen(false);
             load();
           }}
           notify={notify}
@@ -349,6 +415,139 @@ function TargetsModal({ campaign, onClose }: { campaign: Campaign; onClose: () =
           </table>
         </div>
       )}
+    </Modal>
+  );
+}
+
+function GlobalCampaignModal({
+  accounts,
+  onClose,
+  onSaved,
+  notify,
+}: {
+  accounts: Account[];
+  onClose: () => void;
+  onSaved: () => void;
+  notify: (k: "success" | "error" | "info", t: string) => void;
+}) {
+  const [name, setName] = useState("");
+  const [allAccounts, setAllAccounts] = useState(true);
+  const [selected, setSelected] = useState<number[]>([]);
+  const [messagesText, setMessagesText] = useState("");
+  const [linksText, setLinksText] = useState("");
+  const [form, setForm] = useState({
+    min_interval_seconds: 60,
+    max_interval_seconds: 180,
+    daily_limit: 50,
+    operating_hours_start: "00:00",
+    operating_hours_end: "23:59",
+    timezone: "UTC",
+    randomize_messages: true,
+    randomize_order: false,
+    auto_start: false,
+  });
+  const [saving, setSaving] = useState(false);
+  const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
+
+  const messages = messagesText.split("\n").map((m) => m.trim()).filter(Boolean);
+  const links = linksText.split("\n").map((l) => l.trim()).filter(Boolean);
+  const toggle = (id: number) =>
+    setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
+
+  const save = async () => {
+    setSaving(true);
+    try {
+      const res = await api.post<{ created: number; warnings: string[] }>("/api/campaigns/bulk", {
+        name,
+        account_ids: allAccounts ? null : selected,
+        messages,
+        group_links: links,
+        ...form,
+      });
+      notify("success", `Global campaign created for ${res.created} account(s)`);
+      if (res.warnings?.length) notify("info", res.warnings.join(" · "));
+      onSaved();
+    } catch (e) {
+      notify("error", e instanceof Error ? e.message : "Could not create global campaign");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const tab = (active: boolean) =>
+    `rounded-lg px-3 py-1.5 text-sm ${active ? "bg-brand-600 text-white" : "border border-slate-200 dark:border-slate-700"}`;
+
+  return (
+    <Modal open onClose={onClose} title="Global campaign" wide>
+      <div className="space-y-4">
+        <div className="grid gap-4 md:grid-cols-2">
+          <Field label="Campaign name">
+            <input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Global outreach" />
+          </Field>
+          <Field label="Timezone">
+            <input className="input" value={form.timezone} onChange={(e) => set({ timezone: e.target.value })} />
+          </Field>
+        </div>
+
+        <div>
+          <p className="label">Accounts</p>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" onClick={() => setAllAccounts(true)} className={tab(allAccounts)}>
+              All accounts ({accounts.length})
+            </button>
+            <button type="button" onClick={() => setAllAccounts(false)} className={tab(!allAccounts)}>
+              Selected accounts
+            </button>
+          </div>
+          {!allAccounts && (
+            <div className="mt-2 max-h-32 space-y-1 overflow-y-auto rounded-lg border border-slate-200 p-2 dark:border-slate-800">
+              {accounts.map((a) => (
+                <label key={a.id} className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" checked={selected.includes(a.id)} onChange={() => toggle(a.id)} />
+                  {a.name}
+                </label>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <Field label="Messages" hint="One message per line. A random message is chosen per send when randomization is on.">
+          <textarea className="input min-h-[90px]" value={messagesText} onChange={(e) => setMessagesText(e.target.value)} />
+        </Field>
+
+        <Field label="Group links" hint="One per line. Added to each account if missing, then used by that account's campaign.">
+          <textarea className="input min-h-[90px]" value={linksText} onChange={(e) => setLinksText(e.target.value)} />
+        </Field>
+
+        <div className="grid gap-4 md:grid-cols-3">
+          <Field label="Min interval (s)"><input className="input" type="number" value={form.min_interval_seconds} onChange={(e) => set({ min_interval_seconds: Number(e.target.value) })} /></Field>
+          <Field label="Max interval (s)"><input className="input" type="number" value={form.max_interval_seconds} onChange={(e) => set({ max_interval_seconds: Number(e.target.value) })} /></Field>
+          <Field label="Daily limit"><input className="input" type="number" value={form.daily_limit} onChange={(e) => set({ daily_limit: Number(e.target.value) })} /></Field>
+          <Field label="Operating hours start"><input className="input" type="time" value={form.operating_hours_start} onChange={(e) => set({ operating_hours_start: e.target.value })} /></Field>
+          <Field label="Operating hours end"><input className="input" type="time" value={form.operating_hours_end} onChange={(e) => set({ operating_hours_end: e.target.value })} /></Field>
+          <Field label="Start now">
+            <div className="pt-2">
+              <Toggle checked={form.auto_start} onChange={(v) => set({ auto_start: v })} label={form.auto_start ? "Yes" : "No"} />
+            </div>
+          </Field>
+        </div>
+
+        <div className="flex flex-wrap gap-6">
+          <Toggle checked={form.randomize_messages} onChange={(v) => set({ randomize_messages: v })} label="Random message selection" />
+          <Toggle checked={form.randomize_order} onChange={(v) => set({ randomize_order: v })} label="Randomize group order" />
+        </div>
+      </div>
+
+      <div className="mt-6 flex justify-end gap-2">
+        <Button variant="ghost" onClick={onClose}>Cancel</Button>
+        <Button
+          onClick={save}
+          loading={saving}
+          disabled={!name || messages.length === 0 || links.length === 0 || (!allAccounts && selected.length === 0)}
+        >
+          Create for {allAccounts ? "all accounts" : `${selected.length} account(s)`}
+        </Button>
+      </div>
     </Modal>
   );
 }
