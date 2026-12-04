@@ -115,10 +115,8 @@ async def delete_account(account_id: int, db: AsyncSession = Depends(get_db), _=
 @router.post("/{account_id}/send_code")
 async def send_code(account_id: int, db: AsyncSession = Depends(get_db), _=Depends(require_csrf)):
     await _get_account(db, account_id)
-    ok, message = await manager.send_code(account_id)
-    if not ok:
-        raise HTTPException(status_code=400, detail=message)
-    return {"ok": True, "message": message}
+    ok, message, retry_after = await manager.send_code(account_id)
+    return {"ok": ok, "message": message, "retry_after": retry_after}
 
 
 @router.post("/{account_id}/verify_code")
@@ -136,9 +134,7 @@ async def verify_password(
 ):
     await _get_account(db, account_id)
     ok, message = await manager.verify_password(account_id, payload.password)
-    if not ok:
-        raise HTTPException(status_code=400, detail=message)
-    return {"ok": True, "message": message}
+    return {"ok": ok, "message": message}
 
 
 @router.post("/{account_id}/connect")

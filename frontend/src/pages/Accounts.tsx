@@ -121,10 +121,19 @@ export default function Accounts() {
               <div className="mt-auto flex flex-wrap gap-2">
                 {a.connected ? (
                   <Button variant="ghost" onClick={() => disconnect(a)}>Disconnect</Button>
-                ) : (
+                ) : a.status === "disconnected" || a.status === "error" ? (
                   <Button onClick={() => connect(a)}>Connect</Button>
-                )}
-                <Button variant="ghost" onClick={() => setLoginAccount(a)}>Login / OTP</Button>
+                ) : null}
+                <Button
+                  variant={["new", "code_sent", "need_password"].includes(a.status) ? "primary" : "ghost"}
+                  onClick={() => setLoginAccount(a)}
+                >
+                  {["new", "code_sent", "need_password"].includes(a.status)
+                    ? "Complete login"
+                    : a.connected
+                      ? "Re-login"
+                      : "Login / OTP"}
+                </Button>
                 <Button variant="ghost" onClick={() => setEdit(a)}>Edit</Button>
                 <Button variant="ghost" className="text-rose-600" onClick={() => setToDelete(a)}>Delete</Button>
               </div>
@@ -136,9 +145,15 @@ export default function Accounts() {
       <AddAccountModal
         open={addOpen}
         onClose={() => setAddOpen(false)}
-        onSaved={() => {
+        onCreated={async (accountId) => {
           setAddOpen(false);
-          load();
+          await load();
+          try {
+            const acc = await api.get<Account>(`/api/accounts/${accountId}`);
+            setLoginAccount(acc);
+          } catch {
+            /* the list refresh already succeeded */
+          }
         }}
         notify={notify}
       />
@@ -181,12 +196,12 @@ export default function Accounts() {
 function AddAccountModal({
   open,
   onClose,
-  onSaved,
+  onCreated,
   notify,
 }: {
   open: boolean;
   onClose: () => void;
-  onSaved: () => void;
+  onCreated: (accountId: number) => void;
   notify: (k: "success" | "error" | "info", t: string) => void;
 }) {
   const [form, setForm] = useState<Form>(emptyForm);
@@ -211,10 +226,18 @@ function AddAccountModal({
       if (form.api_id) payload.api_id = Number(form.api_id);
       if (form.api_hash) payload.api_hash = form.api_hash;
       const created = await api.post<Account>("/api/accounts", payload);
-      notify("success", "Account added. Send the login code to finish setup.");
-      await api.post(`/api/accounts/${created.id}/send_code`).catch(() => undefined);
-      onSaved();
+      // Request the OTP right away so the code field can be shown immediately.
+      try {
+        const res = await api.post<{ ok: boolean; message: string; retry_after: number }>(
+          `/api/accounts/${created.id}/send_code`,
+        );
+        if (res.ok) notify("success", "Login code sent to Telegram");
+        else notify("info", res.message);
+      } catch (e) {
+        notify("info", e instanceof Error ? e.message : "Account added. Request a login code to continue.");
+      }
       setForm(emptyForm);
+      await onCreated(created.id);
     } catch (e) {
       notify("error", e instanceof Error ? e.message : "Could not add account");
     } finally {
@@ -321,19 +344,42 @@ function LoginModal({
   onClose: () => void;
   notify: (k: "success" | "error" | "info", t: string) => void;
 }) {
-  const [step, setStep] = useState<"send" | "code" | "password">("send");
+  const initialStep: "send" | "code" | "password" =
+    account.status === "need_password" ? "password" : account.status === "code_sent" ? "code" : "send";
+  const [step, setStep] = useState<"send" | "code" | "password">(initialStep);
   const [code, setCode] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [cooldown, setCooldown] = useState(0);
+
+  useEffect(() => {
+    if (cooldown <= 0) return;
+    const id = setInterval(() => setCooldown((c) => Math.max(0, c - 1)), 1000);
+    return () => clearInterval(id);
+  }, [cooldown]);
 
   const sendCode = async () => {
     setBusy(true);
+    setError("");
     try {
-      await api.post(`/api/accounts/${account.id}/send_code`);
-      notify("success", "Login code sent to Telegram");
-      setStep("code");
+      const res = await api.post<{ ok: boolean; message: string; retry_after: number }>(
+        `/api/accounts/${account.id}/send_code`,
+      );
+      if (res.ok) {
+        notify("success", "Login code sent to Telegram");
+        setStep("code");
+        setCode("");
+      } else {
+        setError(res.message);
+        if (res.retry_after > 0) {
+          // A code was already issued; let the user enter it while throttled.
+          setCooldown(res.retry_after);
+          setStep("code");
+        }
+      }
     } catch (e) {
-      notify("error", e instanceof Error ? e.message : "Could not send code");
+      setError(e instanceof Error ? e.message : "Could not send the code");
     } finally {
       setBusy(false);
     }
@@ -341,24 +387,25 @@ function LoginModal({
 
   const verify = async () => {
     setBusy(true);
+    setError("");
     try {
       const res = await api.post<{ ok: boolean; message: string; password_required: boolean }>(
         `/api/accounts/${account.id}/verify_code`,
         { code },
       );
-      if (res.password_required || !res.ok) {
-        if (res.password_required) {
-          notify("info", "Two-factor password required");
-          setStep("password");
-        } else {
-          notify("error", res.message);
-        }
-      } else {
+      if (res.ok) {
         notify("success", "Account connected");
         onClose();
+        return;
+      }
+      if (res.password_required) {
+        notify("info", "Two-factor password required");
+        setStep("password");
+      } else {
+        setError(res.message);
       }
     } catch (e) {
-      notify("error", e instanceof Error ? e.message : "Verification failed");
+      setError(e instanceof Error ? e.message : "Verification failed");
     } finally {
       setBusy(false);
     }
@@ -366,39 +413,80 @@ function LoginModal({
 
   const verifyPassword = async () => {
     setBusy(true);
+    setError("");
     try {
-      await api.post(`/api/accounts/${account.id}/verify_password`, { password });
-      notify("success", "Account connected");
-      onClose();
+      const res = await api.post<{ ok: boolean; message: string }>(
+        `/api/accounts/${account.id}/verify_password`,
+        { password },
+      );
+      if (res.ok) {
+        notify("success", "Account connected");
+        onClose();
+      } else {
+        setError(res.message);
+      }
     } catch (e) {
-      notify("error", e instanceof Error ? e.message : "2FA failed");
+      setError(e instanceof Error ? e.message : "Two-factor sign-in failed");
     } finally {
       setBusy(false);
     }
   };
 
+  const stepLabel =
+    step === "password" ? "Step 2 of 2 · Two-factor" : step === "code" ? "Step 1 of 2 · Login code" : "Login";
+
   return (
     <Modal open onClose={onClose} title={`Login · ${account.name}`}>
+      <p className="mb-1 text-xs font-medium uppercase tracking-wide text-slate-400">{stepLabel}</p>
       <p className="mb-4 text-sm text-slate-500 dark:text-slate-400">
         Telegram will send a login code to <strong>{account.phone_masked}</strong>. Codes and passwords are never stored.
       </p>
-      {step === "send" && (
-        <Button onClick={sendCode} loading={busy}>Send login code</Button>
-      )}
+
+      {step === "send" && <Button onClick={sendCode} loading={busy}>Send login code</Button>}
+
       {step === "code" && (
         <div className="space-y-4">
-          <Field label="Login code"><input className="input tracking-widest" value={code} onChange={(e) => setCode(e.target.value)} autoFocus /></Field>
-          <div className="flex justify-between">
-            <Button variant="ghost" onClick={sendCode} loading={busy}>Resend code</Button>
+          <Field label="Login code">
+            <input
+              className="input tracking-[0.3em]"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              placeholder="12345"
+              value={code}
+              onChange={(e) => setCode(e.target.value.replace(/[^0-9]/g, ""))}
+              onKeyDown={(e) => e.key === "Enter" && code.length >= 3 && verify()}
+              autoFocus
+            />
+          </Field>
+          <div className="flex items-center justify-between">
+            <Button variant="ghost" onClick={sendCode} loading={busy} disabled={cooldown > 0}>
+              {cooldown > 0 ? `Resend in ${cooldown}s` : "Resend code"}
+            </Button>
             <Button onClick={verify} loading={busy} disabled={code.length < 3}>Verify</Button>
           </div>
         </div>
       )}
+
       {step === "password" && (
         <div className="space-y-4">
-          <Field label="Two-factor password"><input className="input" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoFocus /></Field>
+          <Field label="Two-factor password">
+            <input
+              className="input"
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && password && verifyPassword()}
+              autoFocus
+            />
+          </Field>
           <Button onClick={verifyPassword} loading={busy} disabled={!password}>Verify password</Button>
         </div>
+      )}
+
+      {error && (
+        <p className="mt-4 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700 dark:bg-rose-500/10 dark:text-rose-300">
+          {error}
+        </p>
       )}
     </Modal>
   );

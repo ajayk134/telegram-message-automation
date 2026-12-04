@@ -23,11 +23,17 @@ from typing import Optional
 from sqlalchemy import select
 from telethon import TelegramClient, functions, types
 from telethon.errors import (
+    ApiIdInvalidError,
+    AuthKeyError,
+    AuthKeyUnregisteredError,
     FloodWaitError,
     InviteHashExpiredError,
     InviteRequestSentError,
+    PasswordHashInvalidError,
+    PhoneCodeEmptyError,
     PhoneCodeExpiredError,
     PhoneCodeInvalidError,
+    PhoneNumberInvalidError,
     SessionPasswordNeededError,
     UserAlreadyParticipantError,
     UserNotParticipantError,
@@ -77,6 +83,7 @@ class TelegramManager:
         self._clients: dict[int, TelegramClient] = {}
         self._workers: dict[int, "AccountWorker"] = {}
         self._locks: dict[int, asyncio.Lock] = {}
+        self._login_locks: dict[int, asyncio.Lock] = {}
         self._login_clients: dict[int, TelegramClient] = {}
         os.makedirs(settings.sessions_dir, exist_ok=True)
 
@@ -85,6 +92,13 @@ class TelegramManager:
         if account_id not in self._locks:
             self._locks[account_id] = asyncio.Lock()
         return self._locks[account_id]
+
+    def login_lock(self, account_id: int) -> asyncio.Lock:
+        """Separate lock for the transient login client (never re-entered by the
+        main account lock, which `_finalize_login` acquires)."""
+        if account_id not in self._login_locks:
+            self._login_locks[account_id] = asyncio.Lock()
+        return self._login_locks[account_id]
 
     def is_connected(self, account_id: int) -> bool:
         client = self._clients.get(account_id)
@@ -157,10 +171,11 @@ class TelegramManager:
                     if not client.is_connected():
                         await client.connect()
                     if not await client.is_user_authorized():
-                        account.status = "disconnected"
-                        account.last_error = "Session not authorised; re-run login"
+                        if account.status not in ("new", "code_sent", "need_password"):
+                            account.status = "disconnected"
+                        account.last_error = "Login not completed"
                         await db.commit()
-                        return False, "Not authorised"
+                        return False, "This account has not finished login. Use Login / OTP to complete it."
                     me = await client.get_me()
                     account.tg_user_id = me.id
                     account.tg_username = me.username
@@ -195,7 +210,7 @@ class TelegramManager:
                     pass
         async with SessionLocal() as db:
             account = await db.get(TelegramAccount, account_id)
-            if account and account.status != "new":
+            if account and account.status not in ("new", "code_sent", "need_password"):
                 account.status = "disconnected"
                 await db.commit()
 
@@ -230,89 +245,172 @@ class TelegramManager:
 
     async def _login_client(self, account: TelegramAccount) -> TelegramClient:
         client = self._login_clients.get(account.id)
-        if client is None or not client.is_connected():
+        if client is None:
             client = self._new_login_client(account)
-            await client.connect()
             self._login_clients[account.id] = client
+        if not client.is_connected():
+            await client.connect()
         return client
 
-    async def send_code(self, account_id: int) -> tuple[bool, str]:
+    async def _drop_login_client(self, account_id: int) -> None:
+        client = self._login_clients.pop(account_id, None)
+        if client:
+            try:
+                await client.disconnect()
+            except Exception:  # pragma: no cover - defensive
+                pass
+
+    async def send_code(self, account_id: int) -> tuple[bool, str, int]:
+        """Request an OTP. Returns (ok, message, retry_after_seconds)."""
         async with SessionLocal() as db:
             account = await db.get(TelegramAccount, account_id)
             if not account:
-                return False, "Account not found"
-            try:
-                client = await self._login_client(account)
-                if await client.is_user_authorized():
-                    await self._finalize_login(db, account, client)
-                    return True, "Already authorised"
-                sent = await client.send_code_request(account.phone)
-                account.login_phone_code_hash = sent.phone_code_hash
-                account.status = "code_sent"
-                account.last_error = None
-                await db.commit()
-                await activity.record("login_code_sent", "OTP requested", account_id=account_id)
-                return True, "Code sent"
-            except Exception as exc:
-                account.status = "error"
-                account.last_error = f"OTP request failed ({type(exc).__name__})"
-                await db.commit()
-                await activity.record(
-                    "login_code_failed", f"OTP request failed: {type(exc).__name__}",
-                    level="error", account_id=account_id,
-                )
-                return False, "Could not send code. Check the phone number and API credentials."
+                return False, "Account not found", 0
+            async with self.login_lock(account_id):
+                try:
+                    client = await self._login_client(account)
+                    if await client.is_user_authorized():
+                        await self._finalize_login(db, account, client)
+                        return True, "Already authorised", 0
+                    sent = await client.send_code_request(account.phone)
+                    account.login_phone_code_hash = sent.phone_code_hash
+                    account.status = "code_sent"
+                    account.last_error = None
+                    await db.commit()
+                    await activity.record("login_code_sent", "OTP requested", account_id=account_id)
+                    return True, "Login code sent to Telegram", 0
+                except FloodWaitError as exc:
+                    # Telegram is throttling resends. Keep any previously issued code usable.
+                    wait = int(getattr(exc, "seconds", 60))
+                    if account.login_phone_code_hash:
+                        account.status = "code_sent"
+                    account.last_error = None
+                    await db.commit()
+                    await activity.record(
+                        "login_code_flood",
+                        f"OTP resend rate-limited by Telegram ({wait}s)",
+                        level="warning",
+                        account_id=account_id,
+                    )
+                    return (
+                        False,
+                        f"Telegram asked to wait {wait}s before a new code. Enter the code you already received.",
+                        wait,
+                    )
+                except PhoneNumberInvalidError:
+                    account.status = "error"
+                    account.last_error = "Telegram rejected the phone number"
+                    await db.commit()
+                    return False, "Telegram rejected that phone number. Check the format (e.g. +14155550123).", 0
+                except ApiIdInvalidError:
+                    account.status = "error"
+                    account.last_error = "Telegram rejected the API ID/hash"
+                    await db.commit()
+                    return False, "Telegram rejected the API ID/hash for this account.", 0
+                except Exception as exc:
+                    account.last_error = f"OTP request failed ({type(exc).__name__})"
+                    if not account.login_phone_code_hash:
+                        account.status = "error"
+                    await db.commit()
+                    await activity.record(
+                        "login_code_failed",
+                        f"OTP request failed: {type(exc).__name__}",
+                        level="error",
+                        account_id=account_id,
+                    )
+                    return False, "Could not send the code. Check the phone number and API credentials.", 0
 
     async def verify_code(self, account_id: int, code: str) -> tuple[bool, str, bool]:
-        """Returns (ok, message, password_required)."""
+        """Verify the OTP. Returns (ok, message, password_required)."""
+        code = (code or "").strip().replace(" ", "").replace("-", "")
         async with SessionLocal() as db:
             account = await db.get(TelegramAccount, account_id)
-            if not account or not account.login_phone_code_hash:
-                return False, "Request a code first", False
-            try:
-                client = await self._login_client(account)
+            if not account:
+                return False, "Account not found", False
+            if not account.login_phone_code_hash:
+                return False, "Request a login code first.", False
+            if not code:
+                return False, "Enter the login code.", False
+            async with self.login_lock(account_id):
                 try:
-                    await client.sign_in(account.phone, code, phone_code_hash=account.login_phone_code_hash)
-                except SessionPasswordNeededError:
-                    account.status = "need_password"
+                    client = await self._login_client(account)
+                    try:
+                        await client.sign_in(
+                            account.phone, code, phone_code_hash=account.login_phone_code_hash
+                        )
+                    except SessionPasswordNeededError:
+                        account.status = "need_password"
+                        await db.commit()
+                        await activity.record(
+                            "login_2fa_required", "Two-factor password required",
+                            account_id=account_id,
+                        )
+                        return False, "Two-factor password required", True
+                    except PhoneCodeInvalidError:
+                        return False, "That code is not valid. Check it and try again.", False
+                    except PhoneCodeEmptyError:
+                        return False, "Enter the login code.", False
+                    except PhoneCodeExpiredError:
+                        account.login_phone_code_hash = None
+                        account.status = "new"
+                        await db.commit()
+                        await self._drop_login_client(account_id)
+                        return False, "The code expired. Request a new one.", False
+
+                    if await client.is_user_authorized():
+                        await self._finalize_login(db, account, client)
+                        return True, "Connected", False
+                    return False, "Sign-in did not complete. Please try again.", False
+                except FloodWaitError as exc:
+                    wait = int(getattr(exc, "seconds", 60))
+                    return False, f"Telegram asked to wait {wait}s before trying again.", False
+                except (AuthKeyError, AuthKeyUnregisteredError):
+                    account.login_phone_code_hash = None
+                    account.status = "new"
                     await db.commit()
-                    return False, "Two-factor password required", True
-                if await client.is_user_authorized():
-                    await self._finalize_login(db, account, client)
-                    return True, "Connected", False
-                return False, "Sign-in did not complete", False
-            except PhoneCodeInvalidError:
-                return False, "Invalid code", False
-            except PhoneCodeExpiredError:
-                account.login_phone_code_hash = None
-                account.status = "new"
-                await db.commit()
-                return False, "Code expired, request a new one", False
-            except Exception as exc:
-                await activity.record(
-                    "login_verify_failed", f"Code verification failed: {type(exc).__name__}",
-                    level="error", account_id=account_id,
-                )
-                return False, "Verification failed", False
+                    await self._drop_login_client(account_id)
+                    return False, "The login session expired. Request a new code.", False
+                except Exception as exc:
+                    await activity.record(
+                        "login_verify_failed", f"Code verification failed: {type(exc).__name__}",
+                        level="error", account_id=account_id,
+                    )
+                    return False, "Verification failed. Please request a new code and try again.", False
 
     async def verify_password(self, account_id: int, password: str) -> tuple[bool, str]:
+        """Complete a 2FA sign-in. Returns (ok, message)."""
         async with SessionLocal() as db:
             account = await db.get(TelegramAccount, account_id)
             if not account:
                 return False, "Account not found"
-            try:
-                client = await self._login_client(account)
-                await client.sign_in(password=password)
-                if await client.is_user_authorized():
-                    await self._finalize_login(db, account, client)
-                    return True, "Connected"
-                return False, "Two-factor sign-in did not complete"
-            except Exception as exc:
-                await activity.record(
-                    "login_2fa_failed", f"2FA failed: {type(exc).__name__}",
-                    level="error", account_id=account_id,
-                )
-                return False, "Invalid two-factor password"
+            if not password:
+                return False, "Enter your two-factor password."
+            async with self.login_lock(account_id):
+                try:
+                    client = await self._login_client(account)
+                    try:
+                        await client.sign_in(password=password)
+                    except PasswordHashInvalidError:
+                        return False, "Incorrect two-factor password."
+                    if await client.is_user_authorized():
+                        await self._finalize_login(db, account, client)
+                        return True, "Connected"
+                    return False, "Two-factor sign-in did not complete. Please try again."
+                except FloodWaitError as exc:
+                    wait = int(getattr(exc, "seconds", 60))
+                    return False, f"Telegram asked to wait {wait}s before trying again."
+                except (AuthKeyError, AuthKeyUnregisteredError):
+                    account.login_phone_code_hash = None
+                    account.status = "new"
+                    await db.commit()
+                    await self._drop_login_client(account_id)
+                    return False, "The login session expired. Request a new code."
+                except Exception as exc:
+                    await activity.record(
+                        "login_2fa_failed", f"2FA failed: {type(exc).__name__}",
+                        level="error", account_id=account_id,
+                    )
+                    return False, "Two-factor sign-in failed. Please try again."
 
     async def _finalize_login(self, db, account: TelegramAccount, client: TelegramClient) -> None:
         """Persist the Telethon session to the account's permanent path."""
@@ -320,16 +418,19 @@ class TelegramManager:
         await client.disconnect()
         self._login_clients.pop(account.id, None)
 
-        src = self._login_session_base(account.id) + ".session"
-        dest_base = account.session_path
-        dest = dest_base + ".session"
+        src_base = self._login_session_base(account.id)
+        dest = account.session_path + ".session"
         os.makedirs(os.path.dirname(dest), exist_ok=True)
-        if os.path.exists(src):
-            shutil.move(src, dest)
-            try:
-                os.chmod(dest, 0o600)
-            except OSError:
-                pass
+        if os.path.exists(src_base + ".session"):
+            shutil.move(src_base + ".session", dest)
+        if os.path.exists(src_base + ".session-journal"):
+            shutil.move(src_base + ".session-journal", dest + "-journal")
+        for path in (dest, dest + "-journal"):
+            if os.path.exists(path):
+                try:
+                    os.chmod(path, 0o600)
+                except OSError:
+                    pass
         account.tg_user_id = me.id
         account.tg_username = me.username
         account.first_name = me.first_name
