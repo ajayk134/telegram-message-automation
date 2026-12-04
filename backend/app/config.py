@@ -31,6 +31,9 @@ class Settings(BaseSettings):
     default_telegram_api_hash: str | None = Field(None, alias="DEFAULT_TELEGRAM_API_HASH")
 
     scheduler_tick_seconds: int = Field(3, alias="SCHEDULER_TICK_SECONDS")
+    # Default activity-log retention (days). 0 keeps logs forever. Admins can
+    # override this from Settings; this value seeds the initial policy.
+    activity_retention_days: int = Field(30, alias="ACTIVITY_RETENTION_DAYS")
     # Minimum spacing between join operations per account (Telegram safety).
     join_interval_seconds: int = Field(900, alias="JOIN_INTERVAL_SECONDS")
     cors_origins: List[str] = Field(default_factory=list, alias="CORS_ORIGINS")

@@ -481,6 +481,29 @@ class SettingsOut(BaseModel):
     app_env: str
     app_base_url: str
     scheduler_tick_seconds: int
+    activity_retention_days: int
+    activity_count: int
+    activity_oldest: Optional[datetime] = None
+
+
+class SettingsUpdate(BaseModel):
+    """Admin-editable instance settings."""
+
+    activity_retention_days: Optional[int] = Field(default=None, ge=0, le=3650)
+
+
+class ActivityPurgeRequest(BaseModel):
+    """Optional scope for a manual activity-log clear.
+
+    ``older_than_days=None`` clears everything; otherwise only rows older than
+    that many days are removed.
+    """
+
+    older_than_days: Optional[int] = Field(default=None, ge=0)
+
+
+class ActivityPurgeResult(BaseModel):
+    deleted: int
 
 
 class StatusOut(BaseModel):

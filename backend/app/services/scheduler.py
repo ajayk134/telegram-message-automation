@@ -30,6 +30,7 @@ from ..models import (
     utcnow,
 )
 from ..telegram.manager import manager
+from . import cleanup
 
 logger = logging.getLogger("tgc.scheduler")
 
@@ -94,6 +95,12 @@ class Scheduler:
                 break
             except Exception:
                 logger.exception("scheduler tick failed")
+            try:
+                await cleanup.prune_activity_logs()
+            except asyncio.CancelledError:
+                break
+            except Exception:
+                logger.exception("activity retention sweep failed")
             await asyncio.sleep(settings.scheduler_tick_seconds)
         logger.info("scheduler stopped")
 
