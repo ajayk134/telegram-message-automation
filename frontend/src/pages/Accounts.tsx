@@ -21,6 +21,7 @@ export default function Accounts() {
   const [addOpen, setAddOpen] = useState(false);
   const [edit, setEdit] = useState<Account | null>(null);
   const [loginAccount, setLoginAccount] = useState<Account | null>(null);
+  const [loginChannel, setLoginChannel] = useState("");
   const [toDelete, setToDelete] = useState<Account | null>(null);
 
   const load = async () => {
@@ -123,9 +124,10 @@ export default function Accounts() {
       <AddAccountModal
         open={addOpen}
         onClose={() => setAddOpen(false)}
-        onCreated={async (accountId) => {
+        onCreated={async (accountId, channel) => {
           setAddOpen(false);
           await load();
+          setLoginChannel(channel);
           try {
             const acc = await api.get<Account>(`/api/accounts/${accountId}`);
             setLoginAccount(acc);
@@ -151,8 +153,10 @@ export default function Accounts() {
       {loginAccount && (
         <LoginModal
           account={loginAccount}
+          initialChannel={loginChannel}
           onClose={() => {
             setLoginAccount(null);
+            setLoginChannel("");
             load();
           }}
           notify={notify}
@@ -179,7 +183,7 @@ function AddAccountModal({
 }: {
   open: boolean;
   onClose: () => void;
-  onCreated: (accountId: number) => void;
+  onCreated: (accountId: number, channel: string) => void;
   notify: (k: "success" | "error" | "info", t: string) => void;
 }) {
   const [form, setForm] = useState<Form>(emptyForm);
@@ -198,17 +202,20 @@ function AddAccountModal({
       if (form.api_hash) payload.api_hash = form.api_hash;
       const created = await api.post<Account>("/api/accounts", payload);
       // Request the OTP right away so the code field can be shown immediately.
+      let channel = "";
       try {
-        const res = await api.post<{ ok: boolean; message: string; retry_after: number }>(
+        const res = await api.post<{ ok: boolean; message: string; retry_after: number; channel?: string }>(
           `/api/accounts/${created.id}/send_code`,
+          { force_sms: false },
         );
-        if (res.ok) notify("success", "Login code sent to Telegram");
+        channel = res.channel || "";
+        if (res.ok) notify("success", res.message || "Login code sent");
         else notify("info", res.message);
       } catch (e) {
         notify("info", e instanceof Error ? e.message : "Account added. Request a login code to continue.");
       }
       setForm(emptyForm);
-      await onCreated(created.id);
+      await onCreated(created.id, channel);
     } catch (e) {
       notify("error", e instanceof Error ? e.message : "Could not add account");
     } finally {
@@ -289,10 +296,12 @@ function EditAccountModal({
 
 function LoginModal({
   account,
+  initialChannel = "",
   onClose,
   notify,
 }: {
   account: Account;
+  initialChannel?: string;
   onClose: () => void;
   notify: (k: "success" | "error" | "info", t: string) => void;
 }) {
@@ -304,6 +313,18 @@ function LoginModal({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [cooldown, setCooldown] = useState(0);
+  const [channel, setChannel] = useState(initialChannel);
+
+  const channelText = (c: string) =>
+    c === "app"
+      ? "your Telegram app (open Telegram and look for the official “Telegram” service chat)"
+      : c === "sms"
+        ? "via SMS"
+        : c === "call"
+          ? "via phone call"
+          : c === "email"
+            ? "via email"
+            : "to your Telegram account";
 
   useEffect(() => {
     if (cooldown <= 0) return;
@@ -311,21 +332,27 @@ function LoginModal({
     return () => clearInterval(id);
   }, [cooldown]);
 
-  const sendCode = async () => {
+  const sendCode = async (forceSms = false) => {
     setBusy(true);
     setError("");
     try {
-      const res = await api.post<{ ok: boolean; message: string; retry_after: number }>(
+      const res = await api.post<{ ok: boolean; message: string; retry_after: number; channel: string }>(
         `/api/accounts/${account.id}/send_code`,
+        { force_sms: forceSms },
       );
       if (res.ok) {
-        notify("success", "Login code sent to Telegram");
+        setChannel(res.channel || "");
+        notify("success", res.message || "Login code sent");
+        if ((res.message || "").toLowerCase().includes("already logged in")) {
+          onClose();
+          return;
+        }
         setStep("code");
         setCode("");
       } else {
         setError(res.message);
         if (res.retry_after > 0) {
-          // A code was already issued; let the user enter it while throttled.
+          // A code may already have been issued; let the user enter it while throttled.
           setCooldown(res.retry_after);
           setStep("code");
         }
@@ -394,10 +421,27 @@ function LoginModal({
         Telegram will send a login code to <strong>{account.phone_masked}</strong>. Codes and passwords are never stored.
       </p>
 
-      {step === "send" && <Button onClick={sendCode} loading={busy}>Send login code</Button>}
+      {step === "send" && (
+        <div className="space-y-3">
+          <Button onClick={() => sendCode(false)} loading={busy}>Send login code</Button>
+          <button
+            type="button"
+            onClick={() => sendCode(true)}
+            disabled={busy}
+            className="block text-xs font-medium text-brand-600 hover:underline disabled:opacity-50"
+          >
+            Send the code via SMS instead
+          </button>
+        </div>
+      )}
 
       {step === "code" && (
         <div className="space-y-4">
+          {channel && (
+            <p className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600 dark:bg-slate-800/60 dark:text-slate-300">
+              Code sent to {channelText(channel)}.
+            </p>
+          )}
           <Field label="Login code">
             <input
               className="input tracking-[0.3em]"
@@ -411,11 +455,19 @@ function LoginModal({
             />
           </Field>
           <div className="flex items-center justify-between">
-            <Button variant="ghost" onClick={sendCode} loading={busy} disabled={cooldown > 0}>
+            <Button variant="ghost" onClick={() => sendCode(false)} loading={busy} disabled={cooldown > 0}>
               {cooldown > 0 ? `Resend in ${cooldown}s` : "Resend code"}
             </Button>
             <Button onClick={verify} loading={busy} disabled={code.length < 3}>Verify</Button>
           </div>
+          <button
+            type="button"
+            onClick={() => sendCode(true)}
+            disabled={busy}
+            className="text-xs font-medium text-brand-600 hover:underline disabled:opacity-50"
+          >
+            Didn’t receive it? Send the code via SMS instead
+          </button>
         </div>
       )}
 

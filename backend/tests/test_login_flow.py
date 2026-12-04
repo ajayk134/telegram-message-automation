@@ -27,6 +27,11 @@ pytestmark = pytest.mark.skipif(
 class _FakeSent:
     def __init__(self, phone_code_hash: str) -> None:
         self.phone_code_hash = phone_code_hash
+        self.type = _FakeCodeTypeApp()
+
+
+class _FakeCodeTypeApp:
+    """Named so ``_sent_code_channel`` classifies this as an app delivery."""
 
 
 class FakeTelegramClient:
@@ -37,6 +42,7 @@ class FakeTelegramClient:
         self.connected = False
         self._authorized = False
         self.calls: list[str] = []
+        self.last_force_sms = False
 
     def is_connected(self) -> bool:
         return self.connected
@@ -52,8 +58,9 @@ class FakeTelegramClient:
     async def is_user_authorized(self) -> bool:
         return self._authorized
 
-    async def send_code_request(self, phone: str) -> _FakeSent:
+    async def send_code_request(self, phone: str, force_sms: bool = False) -> _FakeSent:
         self.calls.append("send_code")
+        self.last_force_sms = force_sms
         return _FakeSent("PHONE_CODE_HASH_TEST")
 
     async def sign_in(self, phone=None, code=None, phone_code_hash=None, password=None, **kwargs):
@@ -140,8 +147,9 @@ async def test_full_login_flow_with_2fa(tmp_path):
     account_id = await _make_account(session_path)
 
     # 1. Request OTP -> code_sent + phone-code hash persisted.
-    ok, message, retry = await manager.send_code(account_id)
+    ok, message, retry, channel = await manager.send_code(account_id)
     assert ok is True and retry == 0
+    assert channel == "app"
     status, code_hash = await _status(account_id)
     assert status == "code_sent"
     assert code_hash == "PHONE_CODE_HASH_TEST"
@@ -178,12 +186,26 @@ async def test_login_without_2fa(tmp_path):
     session_path = str(tmp_path / "account_no2fa")
     account_id = await _make_account(session_path)
 
-    ok, _, _ = await manager.send_code(account_id)
+    ok, _, _, _ = await manager.send_code(account_id)
     assert ok
     ok, message, password_required = await manager.verify_code(account_id, "55555")
     assert ok is True and password_required is False
     assert (await _status(account_id))[0] == "connected"
     assert os.path.exists(session_path + ".session")
+
+
+async def test_send_code_reconnects_when_session_valid(tmp_path):
+    """A valid persistent session must not trigger a pointless new OTP."""
+    from app.telegram.manager import manager
+
+    session_path = str(tmp_path / "account_valid")
+    account_id = await _make_account(session_path)
+    with open(session_path + ".session", "wb") as fh:
+        fh.write(b"existing-valid-session")
+
+    ok, message, retry, channel = await manager.send_code(account_id)
+    assert ok is True
+    assert "already logged in" in message.lower()
 
 
 async def test_verify_without_requesting_code(tmp_path):

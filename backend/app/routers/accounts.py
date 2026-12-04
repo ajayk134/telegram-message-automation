@@ -19,6 +19,7 @@ from ..schemas import (
     AccountUpdate,
     CodeVerifyRequest,
     PasswordVerifyRequest,
+    SendCodeRequest,
 )
 from ..security import require_csrf
 from ..serializers import account_out
@@ -92,22 +93,30 @@ async def delete_account(account_id: int, db: AsyncSession = Depends(get_db), _=
     account = await _get_account(db, account_id)
     await manager.disconnect_account(account_id)
     session_file = account.session_path + ".session" if account.session_path else None
+    login_file = os.path.join(settings.sessions_dir, f"login_{account.id}.session")
     await db.delete(account)
     await db.commit()
-    if session_file and os.path.exists(session_file):
-        try:
-            os.remove(session_file)
-        except OSError:
-            pass
+    for path in (session_file, login_file, login_file + "-journal"):
+        if path and os.path.exists(path):
+            try:
+                os.remove(path)
+            except OSError:
+                pass
     await activity.record("account_deleted", "Telegram account removed")
     return {"ok": True}
 
 
 @router.post("/{account_id}/send_code")
-async def send_code(account_id: int, db: AsyncSession = Depends(get_db), _=Depends(require_csrf)):
+async def send_code(
+    account_id: int,
+    payload: SendCodeRequest | None = None,
+    db: AsyncSession = Depends(get_db),
+    _=Depends(require_csrf),
+):
     await _get_account(db, account_id)
-    ok, message, retry_after = await manager.send_code(account_id)
-    return {"ok": ok, "message": message, "retry_after": retry_after}
+    force_sms = bool(payload.force_sms) if payload else False
+    ok, message, retry_after, channel = await manager.send_code(account_id, force_sms=force_sms)
+    return {"ok": ok, "message": message, "retry_after": retry_after, "channel": channel}
 
 
 @router.post("/{account_id}/verify_code")

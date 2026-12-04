@@ -86,6 +86,10 @@ class CodeRequest(BaseModel):
     pass
 
 
+class SendCodeRequest(BaseModel):
+    force_sms: bool = False
+
+
 class CodeVerifyRequest(BaseModel):
     code: str = Field(min_length=3, max_length=12)
 
