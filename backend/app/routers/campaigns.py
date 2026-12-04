@@ -641,6 +641,12 @@ async def update_campaign(
     await _set_relations(db, campaign, message_ids, group_ids)
     await db.commit()
     await db.refresh(campaign)
+    await activity.record(
+        "campaign_updated",
+        f"Campaign '{campaign.name}' updated · {campaign.sent_count} delivered, {campaign.failed_count} failed so far",
+        account_id=campaign.account_id,
+        campaign_id=campaign.id,
+    )
     return await _serialize(db, campaign)
 
 
@@ -683,7 +689,13 @@ async def start_campaign(campaign_id: int, db: AsyncSession = Depends(get_db), _
             target.next_run_at = now
     await db.commit()
     await db.refresh(campaign)
-    await activity.record("campaign_started", f"Campaign '{campaign.name}' started", level="success", account_id=account.id, campaign_id=campaign.id)
+    await activity.record(
+        "campaign_started",
+        f"Campaign '{campaign.name}' started · {campaign.sent_count} delivered, {campaign.failed_count} failed so far",
+        level="success",
+        account_id=account.id,
+        campaign_id=campaign.id,
+    )
     return await _serialize(db, campaign)
 
 
@@ -694,7 +706,12 @@ async def pause_campaign(campaign_id: int, db: AsyncSession = Depends(get_db), _
     campaign.paused_at = datetime.now(timezone.utc)
     await db.commit()
     await db.refresh(campaign)
-    await activity.record("campaign_paused", f"Campaign '{campaign.name}' paused", account_id=campaign.account_id, campaign_id=campaign.id)
+    await activity.record(
+        "campaign_paused",
+        f"Campaign '{campaign.name}' paused · {campaign.sent_count} delivered, {campaign.failed_count} failed so far",
+        account_id=campaign.account_id,
+        campaign_id=campaign.id,
+    )
     return await _serialize(db, campaign)
 
 
@@ -705,7 +722,12 @@ async def resume_campaign(campaign_id: int, db: AsyncSession = Depends(get_db), 
     campaign.paused_at = None
     await db.commit()
     await db.refresh(campaign)
-    await activity.record("campaign_resumed", f"Campaign '{campaign.name}' resumed", account_id=campaign.account_id, campaign_id=campaign.id)
+    await activity.record(
+        "campaign_resumed",
+        f"Campaign '{campaign.name}' resumed · {campaign.sent_count} delivered, {campaign.failed_count} failed so far",
+        account_id=campaign.account_id,
+        campaign_id=campaign.id,
+    )
     return await _serialize(db, campaign)
 
 
@@ -716,7 +738,12 @@ async def stop_campaign(campaign_id: int, db: AsyncSession = Depends(get_db), _=
     campaign.stopped_at = datetime.now(timezone.utc)
     await db.commit()
     await db.refresh(campaign)
-    await activity.record("campaign_stopped", f"Campaign '{campaign.name}' stopped", account_id=campaign.account_id, campaign_id=campaign.id)
+    await activity.record(
+        "campaign_stopped",
+        f"Campaign '{campaign.name}' stopped · {campaign.sent_count} delivered, {campaign.failed_count} failed so far",
+        account_id=campaign.account_id,
+        campaign_id=campaign.id,
+    )
     return await _serialize(db, campaign)
 
 

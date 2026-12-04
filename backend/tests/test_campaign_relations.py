@@ -83,3 +83,78 @@ async def _run() -> None:
     finally:
         # Release pooled connections bound to this test's event loop.
         await engine.dispose()
+
+
+def test_lifecycle_actions_keep_delivery_counters():
+    """Pause, resume, start and edit must never reset previously logged counts."""
+    asyncio.run(_run_counters())
+
+
+async def _run_counters() -> None:
+    from app.crypto import encrypt
+    from app.db import SessionLocal, engine, init_db
+    from app.models import ActivityLog, Campaign, GroupTarget, Message, TelegramAccount
+    from app.routers.campaigns import (
+        pause_campaign,
+        resume_campaign,
+        start_campaign,
+        update_campaign,
+    )
+    from app.schemas import CampaignUpdate
+    from sqlalchemy import delete, select
+
+    await init_db()
+    async with SessionLocal() as db:
+        account = TelegramAccount(
+            name="counters-test",
+            phone="+10000000001",
+            api_id=1,
+            api_hash_enc=encrypt("0" * 32),
+            session_path="/tmp/tgc-test-sessions/counters-test",
+            status="connected",
+        )
+        db.add(account)
+        await db.flush()
+        message = Message(account_id=account.id, text="counter message")
+        group = GroupTarget(account_id=account.id, link="@counter-example")
+        campaign = Campaign(
+            account_id=account.id,
+            name="counters-test",
+            status="paused",
+            sent_count=7,
+            failed_count=2,
+        )
+        db.add_all([message, group, campaign])
+        await db.flush()
+        from app.routers.campaigns import _set_relations
+
+        await _set_relations(db, campaign, [message.id], [group.id])
+        await db.commit()
+
+        paused = await pause_campaign(campaign.id, db=db, _=None)
+        assert (paused["sent_count"], paused["failed_count"]) == (7, 2)
+
+        resumed = await resume_campaign(campaign.id, db=db, _=None)
+        assert (resumed["sent_count"], resumed["failed_count"]) == (7, 2)
+
+        edited = await update_campaign(
+            campaign.id, CampaignUpdate(name="counters-test edited"), db=db, _=None
+        )
+        assert (edited["sent_count"], edited["failed_count"]) == (7, 2)
+
+        started = await start_campaign(campaign.id, db=db, _=None)
+        assert (started["sent_count"], started["failed_count"]) == (7, 2)
+
+        logs = (
+            await db.execute(
+                select(ActivityLog.message).where(ActivityLog.campaign_id == campaign.id)
+            )
+        ).scalars().all()
+        assert any("7 delivered, 2 failed" in text for text in logs)
+
+        await db.execute(delete(ActivityLog).where(ActivityLog.campaign_id == campaign.id))
+        await db.delete(campaign)
+        await db.delete(account)
+        await db.commit()
+    # Drop pooled asyncpg connections bound to this loop before the next asyncio.run test.
+    await engine.dispose()

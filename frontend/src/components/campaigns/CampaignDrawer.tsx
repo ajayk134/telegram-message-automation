@@ -51,7 +51,8 @@ export function CampaignDrawer({
     setBusy(true);
     try {
       await api.post(`/api/campaigns/${c.id}/${verb}`);
-      notify("success", verb === "retry-failed" ? "Failed deliveries requeued" : `Campaign ${verb}ed`);
+      const past = { start: "started", pause: "paused", resume: "resumed", stop: "stopped" }[verb as "start" | "pause" | "resume" | "stop"];
+      notify("success", verb === "retry-failed" ? "Failed deliveries requeued" : `Campaign ${past} · ${c.sent_count} delivered, ${c.failed_count} failed so far`);
       await load(c.id);
       onChanged();
     } catch (e) {

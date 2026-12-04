@@ -54,6 +54,7 @@ export default function CampaignBuilder() {
   const [groups, setGroups] = useState<Group[]>([]);
   const [templates, setTemplates] = useState<CampaignTemplate[]>([]);
   const [loading, setLoading] = useState(true);
+  const [prior, setPrior] = useState<{ sent: number; failed: number; today: number } | null>(null);
   const [saving, setSaving] = useState(false);
   const [newMessage, setNewMessage] = useState("");
   const composerRef = useRef<HTMLTextAreaElement>(null);
@@ -71,6 +72,7 @@ export default function CampaignBuilder() {
         const c = await api.get<Campaign>(`/api/campaigns/${editId}`);
         setForm({ ...emptyForm(), ...c, scheduled_start_at: toLocal(c.scheduled_start_at) });
         set({ account_id: c.account_id });
+        setPrior({ sent: c.sent_count, failed: c.failed_count, today: c.sent_today });
       } else if (accs.length) set({ account_id: accs[0].id });
       setLoading(false);
     })().catch(() => setLoading(false));
@@ -173,9 +175,9 @@ export default function CampaignBuilder() {
     try {
       const payload = { ...form, scheduled_start_at: form.scheduled_start_at ? new Date(form.scheduled_start_at).toISOString() : null };
       if (editId) {
-        await api.patch(`/api/campaigns/${editId}`, payload);
+        const saved = await api.patch<Campaign>(`/api/campaigns/${editId}`, payload);
         if (start) await api.post(`/api/campaigns/${editId}/resume`);
-        notify("success", "Campaign saved");
+        notify("success", `Campaign saved · ${saved.sent_count} delivered, ${saved.failed_count} failed so far`);
       } else {
         const c = await api.post<Campaign>("/api/campaigns", payload);
         if (start) await api.post(`/api/campaigns/${c.id}/resume`);
@@ -377,6 +379,20 @@ export default function CampaignBuilder() {
 
         <div className="hidden xl:block">
           <div className="sticky top-20 space-y-3">
+            {prior && (
+              <div className="rounded-xl border border-border bg-card p-3">
+                <div className="flex items-center justify-between">
+                  <SectionLabel>Previous performance</SectionLabel>
+                  <Badge variant="muted">{prior.today} today</Badge>
+                </div>
+                <div className="mt-2 grid grid-cols-3 gap-2 text-center">
+                  <div><p className="font-display text-lg font-semibold tabular text-success">{prior.sent}</p><p className="text-[10px] text-muted-foreground">delivered</p></div>
+                  <div className="border-x border-border/70"><p className="font-display text-lg font-semibold tabular text-destructive">{prior.failed}</p><p className="text-[10px] text-muted-foreground">failed</p></div>
+                  <div><p className="font-display text-lg font-semibold tabular">{prior.sent + prior.failed ? Math.round((prior.sent / (prior.sent + prior.failed)) * 100) : 100}%</p><p className="text-[10px] text-muted-foreground">success</p></div>
+                </div>
+                <p className="mt-2 text-[10px] leading-relaxed text-muted-foreground">Counters carry over when you pause, resume, start or edit this campaign.</p>
+              </div>
+            )}
             <SectionLabel>Telegram preview</SectionLabel>
             <div className="overflow-hidden rounded-[26px] border border-border bg-[#0f1c1c] p-2 shadow-lift">
               <div className="rounded-[20px] bg-[#172626]">

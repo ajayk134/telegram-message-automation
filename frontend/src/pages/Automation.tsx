@@ -86,7 +86,7 @@ export default function Automation() {
   const toggle = async (c: Campaign) => {
     try {
       await api.post(`/api/campaigns/${c.id}/${c.status === "running" ? "pause" : "resume"}`);
-      notify("success", c.status === "running" ? "Campaign paused" : "Campaign resumed");
+      notify("success", `${c.status === "running" ? "Paused" : "Resumed"} · ${c.sent_count} delivered, ${c.failed_count} failed so far`);
       campaigns.refresh();
     } catch (e) {
       notify("error", e instanceof Error ? e.message : "Action failed");

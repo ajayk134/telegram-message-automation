@@ -83,7 +83,8 @@ export default function Campaigns() {
     setOverrides((o) => ({ ...o, [c.id]: optimistic }));
     try {
       await api.post(`/api/campaigns/${c.id}/${verb}`);
-      notify("success", `${c.name} · ${verb === "stop" ? "stopped" : `${verb}ed`}`);
+      const past = { start: "started", pause: "paused", resume: "resumed", stop: "stopped" }[verb];
+      notify("success", `${c.name} ${past} · ${c.sent_count} delivered, ${c.failed_count} failed so far`);
       await campaigns.refresh();
     } catch (e) {
       notify("error", e instanceof Error ? e.message : "Action failed");
