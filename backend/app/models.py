@@ -77,14 +77,8 @@ class TelegramAccount(Base):
     last_connected_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     flood_until: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
 
-    # Per-account sending configuration (independent of other accounts).
-    timezone: Mapped[str] = mapped_column(String(64), default="UTC")
-    min_interval_seconds: Mapped[int] = mapped_column(Integer, default=60)
-    max_interval_seconds: Mapped[int] = mapped_column(Integer, default=180)
-    daily_limit: Mapped[int] = mapped_column(Integer, default=50)
-    operating_hours_start: Mapped[str] = mapped_column(String(5), default="00:00")
-    operating_hours_end: Mapped[str] = mapped_column(String(5), default="23:59")
-    randomize_order: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Account-level master switch. All scheduling configuration (intervals,
+    # daily limits, operating hours, timezone, randomization) lives on Campaign.
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

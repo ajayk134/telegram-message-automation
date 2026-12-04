@@ -10,13 +10,6 @@ const emptyForm = {
   phone: "",
   api_id: "",
   api_hash: "",
-  timezone: "UTC",
-  min_interval_seconds: 60,
-  max_interval_seconds: 180,
-  daily_limit: 50,
-  operating_hours_start: "00:00",
-  operating_hours_end: "23:59",
-  randomize_order: false,
 };
 
 type Form = typeof emptyForm;
@@ -96,21 +89,6 @@ export default function Accounts() {
                   <p className="text-xs text-slate-400">{a.phone_masked}{a.tg_username ? ` · @${a.tg_username}` : ""}</p>
                 </div>
                 <Badge value={a.status} />
-              </div>
-
-              <div className="grid grid-cols-3 gap-2 text-center text-xs">
-                <div className="rounded-lg bg-slate-50 py-2 dark:bg-slate-800/50">
-                  <p className="font-semibold">{a.daily_limit}</p>
-                  <p className="text-slate-400">daily limit</p>
-                </div>
-                <div className="rounded-lg bg-slate-50 py-2 dark:bg-slate-800/50">
-                  <p className="font-semibold">{a.min_interval_seconds}-{a.max_interval_seconds}s</p>
-                  <p className="text-slate-400">interval</p>
-                </div>
-                <div className="rounded-lg bg-slate-50 py-2 dark:bg-slate-800/50">
-                  <p className="font-semibold">{a.operating_hours_start}-{a.operating_hours_end}</p>
-                  <p className="text-slate-400">hours</p>
-                </div>
               </div>
 
               <p className="text-xs text-slate-400">
@@ -215,13 +193,6 @@ function AddAccountModal({
       const payload: Record<string, unknown> = {
         name: form.name,
         phone: form.phone,
-        timezone: form.timezone,
-        min_interval_seconds: Number(form.min_interval_seconds),
-        max_interval_seconds: Number(form.max_interval_seconds),
-        daily_limit: Number(form.daily_limit),
-        operating_hours_start: form.operating_hours_start,
-        operating_hours_end: form.operating_hours_end,
-        randomize_order: form.randomize_order,
       };
       if (form.api_id) payload.api_id = Number(form.api_id);
       if (form.api_hash) payload.api_hash = form.api_hash;
@@ -258,16 +229,10 @@ function AddAccountModal({
         <Field label="API Hash" hint="Stored encrypted; never shown again">
           <input className="input" type="password" value={form.api_hash} onChange={(e) => set({ api_hash: e.target.value })} />
         </Field>
-        <Field label="Timezone"><input className="input" value={form.timezone} onChange={(e) => set({ timezone: e.target.value })} placeholder="UTC" /></Field>
-        <Field label="Daily limit"><input className="input" type="number" value={form.daily_limit} onChange={(e) => set({ daily_limit: Number(e.target.value) })} /></Field>
-        <Field label="Min interval (seconds)"><input className="input" type="number" value={form.min_interval_seconds} onChange={(e) => set({ min_interval_seconds: Number(e.target.value) })} /></Field>
-        <Field label="Max interval (seconds)"><input className="input" type="number" value={form.max_interval_seconds} onChange={(e) => set({ max_interval_seconds: Number(e.target.value) })} /></Field>
-        <Field label="Operating hours start"><input className="input" type="time" value={form.operating_hours_start} onChange={(e) => set({ operating_hours_start: e.target.value })} /></Field>
-        <Field label="Operating hours end"><input className="input" type="time" value={form.operating_hours_end} onChange={(e) => set({ operating_hours_end: e.target.value })} /></Field>
       </div>
-      <div className="mt-4">
-        <Toggle checked={form.randomize_order} onChange={(v) => set({ randomize_order: v })} label="Randomize group ordering" />
-      </div>
+      <p className="mt-3 text-xs text-slate-400">
+        Sending schedule, daily limits and randomization are configured per campaign.
+      </p>
       <div className="mt-6 flex justify-end gap-2">
         <Button variant="ghost" onClick={onClose}>Cancel</Button>
         <Button onClick={save} loading={saving} disabled={!form.name || !form.phone}>Add account</Button>
@@ -289,13 +254,6 @@ function EditAccountModal({
 }) {
   const [form, setForm] = useState({
     name: account.name,
-    timezone: account.timezone,
-    min_interval_seconds: account.min_interval_seconds,
-    max_interval_seconds: account.max_interval_seconds,
-    daily_limit: account.daily_limit,
-    operating_hours_start: account.operating_hours_start,
-    operating_hours_end: account.operating_hours_end,
-    randomize_order: account.randomize_order,
     enabled: account.enabled,
   });
   const [saving, setSaving] = useState(false);
@@ -315,18 +273,12 @@ function EditAccountModal({
   };
 
   return (
-    <Modal open onClose={onClose} title={`Edit ${account.name}`} wide>
-      <div className="grid gap-4 md:grid-cols-2">
-        <Field label="Account name"><input className="input" value={form.name} onChange={(e) => set({ name: e.target.value })} /></Field>
-        <Field label="Timezone"><input className="input" value={form.timezone} onChange={(e) => set({ timezone: e.target.value })} /></Field>
-        <Field label="Daily limit"><input className="input" type="number" value={form.daily_limit} onChange={(e) => set({ daily_limit: Number(e.target.value) })} /></Field>
-        <Field label="Randomize group ordering"><div className="pt-2"><Toggle checked={form.randomize_order} onChange={(v) => set({ randomize_order: v })} label={form.randomize_order ? "Enabled" : "Disabled"} /></div></Field>
-        <Field label="Min interval (seconds)"><input className="input" type="number" value={form.min_interval_seconds} onChange={(e) => set({ min_interval_seconds: Number(e.target.value) })} /></Field>
-        <Field label="Max interval (seconds)"><input className="input" type="number" value={form.max_interval_seconds} onChange={(e) => set({ max_interval_seconds: Number(e.target.value) })} /></Field>
-        <Field label="Operating hours start"><input className="input" type="time" value={form.operating_hours_start} onChange={(e) => set({ operating_hours_start: e.target.value })} /></Field>
-        <Field label="Operating hours end"><input className="input" type="time" value={form.operating_hours_end} onChange={(e) => set({ operating_hours_end: e.target.value })} /></Field>
-      </div>
+    <Modal open onClose={onClose} title={`Edit ${account.name}`}>
+      <Field label="Account name"><input className="input" value={form.name} onChange={(e) => set({ name: e.target.value })} /></Field>
       <div className="mt-4"><Toggle checked={form.enabled} onChange={(v) => set({ enabled: v })} label="Account enabled" /></div>
+      <p className="mt-3 text-xs text-slate-400">
+        Sending schedule, daily limits, operating hours and randomization are configured per campaign.
+      </p>
       <div className="mt-6 flex justify-end gap-2">
         <Button variant="ghost" onClick={onClose}>Cancel</Button>
         <Button onClick={save} loading={saving}>Save changes</Button>

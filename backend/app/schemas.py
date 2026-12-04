@@ -43,13 +43,6 @@ class AccountCreate(BaseModel):
     phone: str
     api_id: Optional[int] = Field(default=None, ge=1, le=2_147_483_647)
     api_hash: Optional[str] = Field(default=None, min_length=8, max_length=128)
-    timezone: str = Field(default="UTC", max_length=64)
-    min_interval_seconds: int = Field(default=60, ge=5, le=86400)
-    max_interval_seconds: int = Field(default=180, ge=5, le=172800)
-    daily_limit: int = Field(default=50, ge=1, le=5000)
-    operating_hours_start: str = "00:00"
-    operating_hours_end: str = "23:59"
-    randomize_order: bool = False
     enabled: bool = True
 
     @field_validator("phone")
@@ -67,27 +60,10 @@ class AccountCreate(BaseModel):
             raise ValueError("Invalid API hash format")
         return v
 
-    @field_validator("operating_hours_start", "operating_hours_end")
-    @classmethod
-    def _times(cls, v: str) -> str:
-        return _validate_time(v)
-
 
 class AccountUpdate(BaseModel):
     name: Optional[str] = Field(default=None, min_length=1, max_length=120)
-    timezone: Optional[str] = Field(default=None, max_length=64)
-    min_interval_seconds: Optional[int] = Field(default=None, ge=5, le=86400)
-    max_interval_seconds: Optional[int] = Field(default=None, ge=5, le=172800)
-    daily_limit: Optional[int] = Field(default=None, ge=1, le=5000)
-    operating_hours_start: Optional[str] = None
-    operating_hours_end: Optional[str] = None
-    randomize_order: Optional[bool] = None
     enabled: Optional[bool] = None
-
-    @field_validator("operating_hours_start", "operating_hours_end")
-    @classmethod
-    def _times(cls, v):
-        return _validate_time(v) if v is not None else v
 
 
 class AccountOut(BaseModel):
@@ -102,13 +78,6 @@ class AccountOut(BaseModel):
     first_name: Optional[str] = None
     last_name: Optional[str] = None
     last_error: Optional[str] = None
-    timezone: str
-    min_interval_seconds: int
-    max_interval_seconds: int
-    daily_limit: int
-    operating_hours_start: str
-    operating_hours_end: str
-    randomize_order: bool
     last_connected_at: Optional[datetime] = None
     created_at: datetime
 

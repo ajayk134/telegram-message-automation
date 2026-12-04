@@ -15,13 +15,6 @@ export interface Account {
   first_name?: string | null;
   last_name?: string | null;
   last_error?: string | null;
-  timezone: string;
-  min_interval_seconds: number;
-  max_interval_seconds: number;
-  daily_limit: number;
-  operating_hours_start: string;
-  operating_hours_end: string;
-  randomize_order: boolean;
   last_connected_at?: string | null;
   created_at: string;
 }

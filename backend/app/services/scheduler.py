@@ -168,18 +168,6 @@ class Scheduler:
         if sent_today >= campaign.daily_limit:
             campaign.last_error = "Daily limit reached"
             return
-        account_sent_today = (
-            await db.execute(
-                select(func.count(SendJob.id)).where(
-                    SendJob.account_id == campaign.account_id,
-                    SendJob.status == "sent",
-                    SendJob.sent_at >= day_start,
-                )
-            )
-        ).scalar_one()
-        if account_sent_today >= account.daily_limit:
-            campaign.last_error = "Account daily limit reached"
-            return
 
         # Gather member groups across targets.
         groups = {

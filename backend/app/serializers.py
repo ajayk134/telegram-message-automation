@@ -17,13 +17,6 @@ def account_out(account) -> dict:
         "first_name": account.first_name,
         "last_name": account.last_name,
         "last_error": account.last_error,
-        "timezone": account.timezone,
-        "min_interval_seconds": account.min_interval_seconds,
-        "max_interval_seconds": account.max_interval_seconds,
-        "daily_limit": account.daily_limit,
-        "operating_hours_start": account.operating_hours_start,
-        "operating_hours_end": account.operating_hours_end,
-        "randomize_order": account.randomize_order,
         "last_connected_at": account.last_connected_at,
         "created_at": account.created_at,
     }

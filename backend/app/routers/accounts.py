@@ -58,13 +58,6 @@ async def create_account(
         api_hash_enc=encrypt(api_hash),
         session_path="",
         status="new",
-        timezone=payload.timezone,
-        min_interval_seconds=payload.min_interval_seconds,
-        max_interval_seconds=max(payload.max_interval_seconds, payload.min_interval_seconds),
-        daily_limit=payload.daily_limit,
-        operating_hours_start=payload.operating_hours_start,
-        operating_hours_end=payload.operating_hours_end,
-        randomize_order=payload.randomize_order,
         enabled=payload.enabled,
     )
     db.add(account)
@@ -89,8 +82,6 @@ async def update_account(
     data = payload.model_dump(exclude_unset=True)
     for field, value in data.items():
         setattr(account, field, value)
-    if account.max_interval_seconds < account.min_interval_seconds:
-        account.max_interval_seconds = account.min_interval_seconds
     await db.commit()
     await db.refresh(account)
     return account_out(account)

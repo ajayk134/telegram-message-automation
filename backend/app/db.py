@@ -5,6 +5,7 @@ from typing import AsyncGenerator
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
+from sqlalchemy import text
 
 from .config import settings
 
@@ -29,8 +30,22 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
 
 
 async def init_db() -> None:
-    """Create tables and required indexes (idempotent)."""
+    """Create tables and required indexes (idempotent), and drop legacy columns."""
     from . import models  # noqa: F401  (register metadata)
 
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        # Scheduling config moved to Campaign; remove the old per-account columns.
+        for column in _LEGACY_ACCOUNT_COLUMNS:
+            await conn.execute(text(f'ALTER TABLE telegram_accounts DROP COLUMN IF EXISTS "{column}"'))
+
+
+_LEGACY_ACCOUNT_COLUMNS = (
+    "timezone",
+    "min_interval_seconds",
+    "max_interval_seconds",
+    "daily_limit",
+    "operating_hours_start",
+    "operating_hours_end",
+    "randomize_order",
+)
