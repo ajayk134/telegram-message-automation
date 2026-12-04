@@ -109,7 +109,7 @@ export default function Settings() {
             ) : (
               <dl className="space-y-3 text-sm">
                 <div className="flex justify-between"><dt className="text-muted-foreground">Environment</dt><dd><Badge variant="success">{settings.data.app_env}</Badge></dd></div>
-                <div className="flex justify-between gap-4"><dt className="text-muted-foreground">Base URL</dt><dd className="truncate text-right font-medium">{settings.data.app_base_url}</dd></div>
+                <div className="flex justify-between gap-4"><dt className="shrink-0 text-muted-foreground">Base URL</dt><dd className="min-w-0 break-all text-right font-medium">{settings.data.app_base_url}</dd></div>
                 <div className="flex justify-between"><dt className="text-muted-foreground">Default timezone</dt><dd className="font-medium">{settings.data.default_timezone}</dd></div>
                 <div className="flex justify-between"><dt className="text-muted-foreground">Scheduler tick</dt><dd className="font-medium">{settings.data.scheduler_tick_seconds}s</dd></div>
                 <div className="flex justify-between"><dt className="text-muted-foreground">Pending jobs</dt><dd className="font-medium">{status.data?.jobs_pending ?? 0}</dd></div>

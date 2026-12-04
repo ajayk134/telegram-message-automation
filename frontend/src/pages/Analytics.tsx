@@ -172,7 +172,7 @@ export default function Analytics() {
         </CardContent>
       </Card>
 
-      <div className="grid gap-6 xl:grid-cols-2">
+      <div className="grid gap-6">
         <Card>
           <CardHeader><CardTitle>Per-account performance</CardTitle></CardHeader>
           <CardContent>

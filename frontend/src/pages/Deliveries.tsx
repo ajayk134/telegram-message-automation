@@ -148,7 +148,7 @@ export default function Deliveries() {
         }
       />
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-5">
         <StatCard label="Sent" value={s?.sent ?? 0} tone="success" icon={<CheckCircle2 className="h-4 w-4" />} animate />
         <StatCard label="Failed" value={s?.failed ?? 0} tone={s?.failed ? "danger" : "default"} icon={<TriangleAlert className="h-4 w-4" />} animate />
         <StatCard label="In queue" value={active} icon={<Clock className="h-4 w-4" />} animate hint={`${s?.sending ?? 0} sending`} />
@@ -206,7 +206,8 @@ export default function Deliveries() {
           ) : (
             <>
               {/* Desktop table */}
-              <div className="hidden overflow-hidden rounded-xl border border-border md:block">
+              <div className="hidden overflow-x-auto rounded-xl border border-border md:block">
+                <div className="min-w-[820px]">
                 <div className="grid grid-cols-[110px_1fr_150px_120px_120px_120px] gap-3 border-b border-border bg-muted/50 px-4 py-2.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">
                   <span>Status</span>
                   <span>Target &amp; message</span>
@@ -251,6 +252,7 @@ export default function Deliveries() {
                       </div>
                     );
                   })}
+                </div>
                 </div>
               </div>
 

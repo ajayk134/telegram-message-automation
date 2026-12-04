@@ -1,7 +1,7 @@
 # Deployment instructions
 
 Native systemd + nginx + Let's Encrypt on Oracle Linux. Production URL:
-`https://campaign.examdumppay.duckdns.org`.
+`https://telegram-message-automation.duckdns.org`.
 
 ## Layout
 

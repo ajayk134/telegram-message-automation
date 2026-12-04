@@ -84,7 +84,7 @@ export default function Overview() {
         </Alert>
       )}
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-6">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 2xl:grid-cols-6">
         <StatCard label="Accounts" value={`${o.connected_accounts}/${o.total_accounts}`} hint="connected" icon={<Users className="h-4 w-4" />} tone="primary" />
         <StatCard label="Active campaigns" value={o.active_campaigns} hint={`${o.paused_campaigns} paused`} icon={<Send className="h-4 w-4" />} tone="success" animate />
         <StatCard label="Sent today" value={o.sent_today} hint={`${o.messages_sent.toLocaleString()} total`} icon={<Zap className="h-4 w-4" />} animate />
@@ -145,7 +145,7 @@ export default function Overview() {
           </CardContent>
         </Card>
 
-        <div className="space-y-6">
+        <div className="min-w-0 space-y-6">
           <Card>
             <CardHeader>
               <CardTitle>Schedule</CardTitle>

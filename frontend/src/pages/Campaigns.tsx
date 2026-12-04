@@ -253,7 +253,7 @@ export default function Campaigns() {
         }
       />
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-5">
         <StatCard label="Active" value={running} tone="success" icon={<Play className="h-4 w-4" />} animate />
         <StatCard label="Paused" value={paused} tone="warning" icon={<Pause className="h-4 w-4" />} animate />
         <StatCard label="Draft / stopped" value={drafts} icon={<Square className="h-4 w-4" />} animate />
@@ -367,7 +367,7 @@ export default function Campaigns() {
               emptyTitle="No campaigns"
             />
           ) : view === "board" ? (
-            <div className="grid gap-4 lg:grid-cols-4">
+            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
               {(["draft", "running", "paused", "stopped"] as const).map((status) => (
                 <div key={status} className="space-y-2">
                   <div className="flex items-center justify-between px-1">

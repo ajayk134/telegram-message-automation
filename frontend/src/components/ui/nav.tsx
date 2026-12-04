@@ -137,7 +137,7 @@ export function StatCard({
     <Card className="relative overflow-hidden p-5">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{label}</p>
+          <p className="text-[11px] font-medium uppercase leading-tight tracking-wide text-muted-foreground" title={label}>{label}</p>
           <p className={cn("mt-1.5 text-2xl font-semibold tracking-tight", toneCls)}>
             {animate && typeof value === "number" ? <NumberTicker value={value} /> : value}
           </p>

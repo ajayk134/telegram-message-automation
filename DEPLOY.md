@@ -1,7 +1,7 @@
 # DEPLOY.md — Oracle VM production deployment
 
 Target: Oracle Linux 9 VM, native systemd service + nginx + Let's Encrypt.
-Production URL: `https://campaign.examdumppay.duckdns.org`
+Production URL: `https://telegram-message-automation.duckdns.org`
 
 ## 1. Host prerequisites
 
@@ -29,7 +29,7 @@ Project `telegram-campaign`, config `prd`:
 
 ```
 APP_ENV=production
-APP_BASE_URL=https://campaign.examdumppay.duckdns.org
+APP_BASE_URL=https://telegram-message-automation.duckdns.org
 DATABASE_URL=postgresql+asyncpg://tgcampaign:<DB_PASSWORD>@127.0.0.1:5432/tgcampaign
 SECRET_KEY=<random 48 bytes hex>          # also derives the at-rest encryption key
 ADMIN_USERNAME=admin
@@ -65,7 +65,7 @@ ACME HTTP-01 is served through nginx webroot `/var/www/certbot`:
 
 ```bash
 sudo certbot certonly --webroot -w /var/www/certbot \
-  -d campaign.examdumppay.duckdns.org --non-interactive --agree-tos
+  -d telegram-message-automation.duckdns.org --non-interactive --agree-tos
 ```
 
 `certbot-renew.timer` renews automatically; nginx needs no reload hook because it
