@@ -780,7 +780,7 @@ class AccountWorker:
 
             entity = await self._resolve_entity(client, group)
             async with self.manager.lock(self.account_id):
-                sent = await client.send_message(entity, message.text)
+                sent = await client.send_message(entity, message.text, parse_mode="md")
 
             job.status = "sent"
             job.sent_at = _now()

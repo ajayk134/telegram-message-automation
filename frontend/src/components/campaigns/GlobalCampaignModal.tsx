@@ -34,7 +34,7 @@ export function GlobalCampaignModal({
   });
   const [saving, setSaving] = useState(false);
   const set = (p: Partial<typeof form>) => setForm((f) => ({ ...f, ...p }));
-  const messages = messagesText.split("\n").map((m) => m.trim()).filter(Boolean);
+  const messages = messagesText.split(/\n\s*\n/).map((m) => m.trim()).filter(Boolean);
   const links = linksText.split("\n").map((l) => l.trim()).filter(Boolean);
   const toggle = (id: number) => setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
 
@@ -91,7 +91,10 @@ export function GlobalCampaignModal({
 
           <div className="space-y-1.5">
             <Label>Messages ({messages.length})</Label>
-            <Textarea className="min-h-24" value={messagesText} onChange={(e) => setMessagesText(e.target.value)} placeholder={"One message per line…"} />
+            <Textarea className="min-h-28" value={messagesText} onChange={(e) => setMessagesText(e.target.value)} placeholder={"First message…\n\nSecond message…"} />
+            <p className="text-[11px] text-muted-foreground">
+              Separate messages with a blank line. Line breaks inside a message are kept. Markdown supported: <code>**bold**</code>, <code>__italic__</code>, <code>`code`</code>.
+            </p>
           </div>
           <div className="space-y-1.5">
             <Label>Group links ({links.length})</Label>

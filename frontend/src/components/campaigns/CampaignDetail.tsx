@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Copy, Pencil, Play, RefreshCw, RotateCcw, Square, Trash2 } from "lucide-react";
 import { api } from "../../api";
 import { Badge, Button, Card, Progress, Separator } from "../ui/base";
+import { MarkdownLite } from "../ui/markdown";
 import { Sheet } from "../ui/overlay";
 import { EmptyState, MembershipBadge, Spinner, StatusBadge, Tabs, TabsContent, TabsList, TabsTrigger } from "../ui/nav";
 import type { Campaign, CampaignDetail, Delivery } from "../../types";
@@ -193,7 +194,7 @@ export function CampaignDetailSheet({
 
             <TabsContent value="messages" className="space-y-2">
               {data.messages.length === 0 ? <EmptyState title="No messages" /> : data.messages.map((m) => (
-                <div key={m.id} className="rounded-xl border border-border p-3 text-sm">{m.text}</div>
+                <div key={m.id} className="rounded-xl border border-border p-3 text-sm break-words"><MarkdownLite text={m.text} /></div>
               ))}
             </TabsContent>
 

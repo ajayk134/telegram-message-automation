@@ -30,6 +30,9 @@ backend and a React + Tailwind admin UI.
   duplicate-send protection, CSV export and 5s live refresh.
 - Campaign templates, draft autosave, account health & FloodWait warnings,
   one-click reconnect-all, CSV export, and a keyboard command palette.
+- Message composer supports multi-line text and Markdown formatting
+  (`**bold**`, `__italic__`, `~~strike~~`, `` `code` ``); messages are delivered
+  with Telegram formatting and line breaks intact.
 - Group management: membership checks, authorized joining, private invite handling,
   and full FloodWait respect (never bypassed). Joins are queued idempotently and
   automatically paced (default `JOIN_INTERVAL_SECONDS=900`, i.e. one per 15 min

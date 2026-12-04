@@ -9,6 +9,7 @@ function toLocalInput(iso: string): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 import { Badge, Button, Input, Label, Switch, Textarea } from "../ui/base";
+import { MarkdownLite } from "../ui/markdown";
 import {
   Dialog,
   DialogContent,
@@ -201,13 +202,35 @@ export function CampaignEditor({
               {messages.map((m) => (
                 <label key={m.id} className="flex items-start gap-2 rounded-lg p-1.5 text-sm hover:bg-accent">
                   <input type="checkbox" className="mt-1" checked={form.message_ids.includes(m.id)} onChange={() => set({ message_ids: toggle(form.message_ids, m.id) })} />
-                  <span className="line-clamp-2 text-muted-foreground">{m.text}</span>
+                  <span className="line-clamp-2 min-w-0 flex-1 break-words text-muted-foreground"><MarkdownLite text={m.text} /></span>
                 </label>
               ))}
             </div>
-            <div className="flex gap-2">
-              <Input placeholder="Quick-add a message…" value={newMessage} onChange={(e) => setNewMessage(e.target.value)} onKeyDown={(e) => e.key === "Enter" && addMessage()} />
-              <Button variant="outline" onClick={addMessage}><Send className="h-4 w-4" /> Add</Button>
+            <div className="space-y-1.5">
+              <div className="flex items-end gap-2">
+                <Textarea
+                  placeholder="Write a message…"
+                  value={newMessage}
+                  onChange={(e) => setNewMessage(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.shiftKey) {
+                      e.preventDefault();
+                      addMessage();
+                    }
+                  }}
+                  className="min-h-20"
+                />
+                <Button variant="outline" onClick={addMessage} disabled={!newMessage.trim()}><Send className="h-4 w-4" /> Add</Button>
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                Markdown: <code>**bold**</code>, <code>__italic__</code>, <code>`code`</code>, <code>~~strike~~</code>. Shift+Enter for a new line.
+              </p>
+              {newMessage.trim() && (
+                <div className="rounded-lg border border-dashed border-border bg-muted/30 p-2 text-sm">
+                  <p className="mb-1 text-[10px] uppercase tracking-wide text-muted-foreground">Preview</p>
+                  <div className="break-words"><MarkdownLite text={newMessage} /></div>
+                </div>
+              )}
             </div>
           </section>
 
