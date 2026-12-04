@@ -36,6 +36,7 @@ ADMIN_USERNAME=admin
 ADMIN_PASSWORD=<strong password>
 SESSION_TTL_HOURS=168
 COOKIE_SECURE=true
+JOIN_INTERVAL_SECONDS=900                 # min spacing between joins per account
 SESSIONS_DIR=/var/lib/telegram-campaign/sessions
 DEFAULT_TIMEZONE=UTC
 DEFAULT_TELEGRAM_API_ID=<optional default>

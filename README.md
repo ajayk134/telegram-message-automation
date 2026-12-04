@@ -31,7 +31,9 @@ backend and a React + Tailwind admin UI.
 - Campaign templates, draft autosave, account health & FloodWait warnings,
   one-click reconnect-all, CSV export, and a keyboard command palette.
 - Group management: membership checks, authorized joining, private invite handling,
-  and full FloodWait respect (never bypassed).
+  and full FloodWait respect (never bypassed). Joins are queued idempotently and
+  automatically paced (default `JOIN_INTERVAL_SECONDS=900`, i.e. one per 15 min
+  per account) so bulk joins never burst.
 - Duplicate-send prevention via a partial unique index on active jobs.
 - Analytics dashboard with daily/weekly/monthly charts, per-account and per-group stats.
 - Activity logs and error history.
