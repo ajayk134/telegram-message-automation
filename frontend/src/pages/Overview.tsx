@@ -34,6 +34,18 @@ export default function Overview() {
   const toggle = (id: WidgetId) => setHidden((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
 
   const o = overview.data;
+  // Fill missing days so the "last 14 days" chart shows a real timeline, not only days with traffic.
+  const chartData = useMemo<TimeseriesPoint[]>(() => {
+    const points = series.data ?? [];
+    if (points.length === 0) return [];
+    const byDay = new Map(points.map((p) => [String(p.bucket).slice(0, 10), p]));
+    const now = new Date();
+    const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+    return Array.from({ length: 14 }, (_, i) => {
+      const key = new Date(today - (13 - i) * 86_400_000).toISOString().slice(0, 10);
+      return byDay.get(key) ?? { bucket: key, sent: 0, failed: 0 };
+    });
+  }, [series.data]);
   const upcoming = useMemo(
     () => (campaigns.data ?? []).filter((c) => c.status === "running" && c.next_run_at).sort((a, b) => new Date(a.next_run_at!).getTime() - new Date(b.next_run_at!).getTime()).slice(0, 5),
     [campaigns.data],
@@ -100,7 +112,7 @@ export default function Overview() {
         <StatCard label="Audience" value={`${o.groups_joined}/${o.total_groups}`} hint="member groups" icon={<UsersRound className="h-4 w-4" />} />
       </div>
 
-      <div className="grid grid-cols-1 gap-5 xl:grid-cols-3">
+      <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-3">
         {show("performance") && (
           <Card className="xl:col-span-2">
             <CardHeader className="flex-row items-center justify-between">
@@ -115,13 +127,13 @@ export default function Overview() {
             </CardHeader>
             <CardContent>
               <div className="h-64">
-                {(series.data ?? []).length === 0 ? (
+                {chartData.length === 0 ? (
                   <div className="flex h-full items-center justify-center rounded-xl border border-dashed border-border">
                     <EmptyState icon={<Activity className="h-5 w-5" />} title="No delivery data yet" description="Metrics appear once campaigns start sending." />
                   </div>
                 ) : (
                   <ResponsiveContainer width="100%" height="100%">
-                    <AreaChart data={series.data ?? []} margin={{ left: -20, right: 6, top: 6 }}>
+                    <AreaChart data={chartData} margin={{ left: -20, right: 6, top: 6 }}>
                       <defs>
                         <linearGradient id="ovSent" x1="0" y1="0" x2="0" y2="1">
                           <stop offset="5%" stopColor="var(--color-primary)" stopOpacity={0.32} />
@@ -133,7 +145,7 @@ export default function Overview() {
                         </linearGradient>
                       </defs>
                       <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" vertical={false} />
-                      <XAxis dataKey="bucket" tick={{ fontSize: 11 }} tickLine={false} axisLine={false} stroke="var(--color-muted-foreground)" />
+                      <XAxis dataKey="bucket" tick={{ fontSize: 11 }} tickLine={false} axisLine={false} minTickGap={24} stroke="var(--color-muted-foreground)" tickFormatter={(v: string) => String(v).slice(5).replace("-", "/")} />
                       <YAxis tick={{ fontSize: 11 }} tickLine={false} axisLine={false} allowDecimals={false} stroke="var(--color-muted-foreground)" />
                       <RTooltip contentStyle={{ borderRadius: 12, border: "1px solid var(--color-border)", background: "var(--color-card)", color: "var(--color-card-foreground)", fontSize: 12 }} />
                       <Area type="monotone" dataKey="sent" stroke="var(--color-primary)" strokeWidth={2} fill="url(#ovSent)" />

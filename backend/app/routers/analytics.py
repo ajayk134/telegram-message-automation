@@ -92,7 +92,9 @@ async def timeseries(
 ):
     trunc = {"daily": "day", "weekly": "week", "monthly": "month"}[period]
     since = datetime.now(timezone.utc) - timedelta(days=days)
-    bucket = func.date_trunc(trunc, SendJob.sent_at)
+    # Failed jobs never set sent_at, so bucket on the last state change instead of
+    # dropping them into a NULL bucket (which made failures invisible in charts).
+    bucket = func.date_trunc(trunc, func.coalesce(SendJob.sent_at, SendJob.updated_at))
     rows = (
         await db.execute(
             select(
@@ -100,7 +102,7 @@ async def timeseries(
                 func.count(SendJob.id).filter(SendJob.status == "sent").label("sent"),
                 func.count(SendJob.id).filter(SendJob.status == "failed").label("failed"),
             )
-            .where(SendJob.created_at >= since)
+            .where(SendJob.created_at >= since, SendJob.status.in_(["sent", "failed"]))
             .group_by(bucket)
             .order_by(bucket)
         )
