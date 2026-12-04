@@ -1,0 +1,197 @@
+import { useEffect, useState } from "react";
+import { api } from "../api";
+import { Button, Card, ConfirmDialog, Empty, Field, MembershipBadge, Modal, Spinner, Toggle } from "../components/ui";
+import { useApp } from "../store";
+import type { Account, Group } from "../types";
+import { fmtRelative } from "../utils";
+
+export default function Groups() {
+  const { notify } = useApp();
+  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [accountId, setAccountId] = useState<number | null>(null);
+  const [groups, setGroups] = useState<Group[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [addOpen, setAddOpen] = useState(false);
+  const [toDelete, setToDelete] = useState<Group | null>(null);
+
+  useEffect(() => {
+    api.get<Account[]>("/api/accounts").then((a) => {
+      setAccounts(a);
+      if (a.length && accountId === null) setAccountId(a[0].id);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const load = async () => {
+    if (accountId === null) return;
+    try {
+      setGroups(await api.get<Group[]>(`/api/accounts/${accountId}/groups`));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    setLoading(true);
+    load();
+    const id = setInterval(load, 7000);
+    return () => clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [accountId]);
+
+  const check = async (g: Group) => {
+    await api.post(`/api/groups/${g.id}/check`);
+    notify("info", "Membership check queued");
+  };
+  const join = async (g: Group) => {
+    try {
+      await api.post(`/api/groups/${g.id}/join`);
+      notify("info", "Join queued — Telegram limits are respected");
+    } catch (e) {
+      notify("error", e instanceof Error ? e.message : "Join failed");
+    }
+  };
+  const authorize = async (g: Group, value: boolean) => {
+    await api.patch(`/api/groups/${g.id}`, { join_authorized: value });
+    load();
+  };
+  const remove = async (g: Group) => {
+    await api.del(`/api/groups/${g.id}`);
+    notify("success", "Group removed");
+    setToDelete(null);
+    load();
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-semibold">Groups</h1>
+          <p className="text-sm text-slate-400">Membership and delivery status per account</p>
+        </div>
+        <div className="flex items-center gap-2">
+          <select className="input max-w-xs" value={accountId ?? ""} onChange={(e) => setAccountId(Number(e.target.value))}>
+            {accounts.map((a) => (
+              <option key={a.id} value={a.id}>{a.name}</option>
+            ))}
+          </select>
+          <Button onClick={() => setAddOpen(true)} disabled={accountId === null}>+ Add group</Button>
+        </div>
+      </div>
+
+      {accountId === null ? (
+        <Card><Empty text="Add a Telegram account first." /></Card>
+      ) : loading ? (
+        <div className="flex h-40 items-center justify-center text-brand-600"><Spinner className="h-6 w-6" /></div>
+      ) : groups.length === 0 ? (
+        <Card><Empty text="No groups yet. Add public links, @usernames or private invite links." /></Card>
+      ) : (
+        <div className="grid gap-4 md:grid-cols-2">
+          {groups.map((g) => (
+            <Card key={g.id} className="space-y-3">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="truncate font-semibold">{g.title || g.username || g.link}</p>
+                  <p className="truncate text-xs text-slate-400">{g.link}</p>
+                </div>
+                <MembershipBadge value={g.membership} />
+              </div>
+              <div className="flex items-center gap-4 text-xs text-slate-400">
+                <span>✅ {g.sent_count} sent</span>
+                <span>⚠️ {g.failed_count} failed</span>
+                <span>Last: {fmtRelative(g.last_sent_at)}</span>
+              </div>
+              {g.flood_until && new Date(g.flood_until) > new Date() && (
+                <p className="text-xs text-amber-500">FloodWait active until {fmtRelative(g.flood_until)}</p>
+              )}
+              {g.last_error && <p className="truncate text-xs text-rose-500" title={g.last_error}>{g.last_error}</p>}
+              <div className="flex flex-wrap items-center gap-2">
+                <Button variant="ghost" onClick={() => check(g)}>Check</Button>
+                {g.membership !== "member" && (
+                  <Button variant="ghost" onClick={() => join(g)} disabled={!g.join_authorized}>Join</Button>
+                )}
+                <Toggle checked={g.join_authorized} onChange={(v) => authorize(g, v)} label="Authorize join" />
+                <Button variant="ghost" className="ml-auto text-rose-600" onClick={() => setToDelete(g)}>Remove</Button>
+              </div>
+            </Card>
+          ))}
+        </div>
+      )}
+
+      {accountId !== null && (
+        <AddGroupModal
+          open={addOpen}
+          accountId={accountId}
+          onClose={() => setAddOpen(false)}
+          onSaved={() => {
+            setAddOpen(false);
+            load();
+          }}
+          notify={notify}
+        />
+      )}
+
+      <ConfirmDialog
+        open={!!toDelete}
+        title="Remove group"
+        message={`Remove "${toDelete?.title || toDelete?.link}" from this account?`}
+        confirmLabel="Remove"
+        onConfirm={() => toDelete && remove(toDelete)}
+        onCancel={() => setToDelete(null)}
+      />
+    </div>
+  );
+}
+
+function AddGroupModal({
+  open,
+  accountId,
+  onClose,
+  onSaved,
+  notify,
+}: {
+  open: boolean;
+  accountId: number;
+  onClose: () => void;
+  onSaved: () => void;
+  notify: (k: "success" | "error" | "info", t: string) => void;
+}) {
+  const [link, setLink] = useState("");
+  const [authorized, setAuthorized] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const save = async () => {
+    setBusy(true);
+    try {
+      await api.post(`/api/accounts/${accountId}/groups`, { link, join_authorized: authorized });
+      notify("success", "Group added and membership check queued");
+      onSaved();
+      setLink("");
+      setAuthorized(false);
+    } catch (e) {
+      notify("error", e instanceof Error ? e.message : "Could not add group");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal open={open} onClose={onClose} title="Add group">
+      <Field label="Group link" hint="Examples: @username, https://t.me/name, or a private https://t.me/+invite link">
+        <input className="input" value={link} onChange={(e) => setLink(e.target.value)} autoFocus />
+      </Field>
+      <div className="mt-4">
+        <Toggle
+          checked={authorized}
+          onChange={setAuthorized}
+          label="I authorise this account to join this group"
+        />
+        <p className="mt-1 text-xs text-slate-400">Required before the account can send a join request. Never joins automatically.</p>
+      </div>
+      <div className="mt-6 flex justify-end gap-2">
+        <Button variant="ghost" onClick={onClose}>Cancel</Button>
+        <Button onClick={save} loading={busy} disabled={link.length < 3}>Add group</Button>
+      </div>
+    </Modal>
+  );
+}

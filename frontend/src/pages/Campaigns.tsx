@@ -1,0 +1,354 @@
+import { useEffect, useMemo, useState } from "react";
+import { api } from "../api";
+import { Badge, Button, Card, ConfirmDialog, Empty, Field, Modal, Progress, Spinner, Toggle } from "../components/ui";
+import { useApp } from "../store";
+import type { Account, Campaign, CampaignTarget, Group, Message } from "../types";
+import { fmtRelative } from "../utils";
+
+export default function Campaigns() {
+  const { notify } = useApp();
+  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [campaigns, setCampaigns] = useState<Campaign[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [editor, setEditor] = useState<Campaign | "new" | null>(null);
+  const [targetsFor, setTargetsFor] = useState<Campaign | null>(null);
+  const [toDelete, setToDelete] = useState<Campaign | null>(null);
+
+  const load = async () => {
+    try {
+      const [a, c] = await Promise.all([api.get<Account[]>("/api/accounts"), api.get<Campaign[]>("/api/campaigns")]);
+      setAccounts(a);
+      setCampaigns(c);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    load();
+    const id = setInterval(load, 7000);
+    return () => clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const action = async (c: Campaign, verb: string) => {
+    try {
+      await api.post(`/api/campaigns/${c.id}/${verb}`);
+      notify("success", `Campaign ${verb === "start" ? "started" : verb + "d"}`);
+      load();
+    } catch (e) {
+      notify("error", e instanceof Error ? e.message : "Action failed");
+    }
+  };
+
+  const remove = async (c: Campaign) => {
+    await api.del(`/api/campaigns/${c.id}`);
+    notify("success", "Campaign deleted");
+    setToDelete(null);
+    load();
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-semibold">Campaigns</h1>
+          <p className="text-sm text-slate-400">Independent sending configuration per Telegram account</p>
+        </div>
+        <Button onClick={() => setEditor("new")} disabled={accounts.length === 0}>+ New campaign</Button>
+      </div>
+
+      {accounts.length === 0 && <Card><Empty text="Add a Telegram account before creating campaigns." /></Card>}
+
+      {loading ? (
+        <div className="flex h-40 items-center justify-center text-brand-600"><Spinner className="h-6 w-6" /></div>
+      ) : campaigns.length === 0 && accounts.length > 0 ? (
+        <Card><Empty text="No campaigns yet. Create one to start scheduling messages." /></Card>
+      ) : (
+        <div className="grid gap-4 lg:grid-cols-2">
+          {campaigns.map((c) => (
+            <Card key={c.id} className="space-y-4">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="truncate font-semibold">{c.name}</p>
+                  <p className="text-xs text-slate-400">{c.account_name} · {c.message_count} messages · {c.group_count} groups</p>
+                </div>
+                <Badge value={c.status} />
+              </div>
+
+              <div>
+                <div className="mb-1 flex justify-between text-xs text-slate-400">
+                  <span>{c.sent_today} / {c.daily_limit} sent today</span>
+                  <span>{fmtRelative(c.next_run_at)}</span>
+                </div>
+                <Progress value={c.sent_today} max={c.daily_limit} />
+              </div>
+
+              <div className="grid grid-cols-3 gap-2 text-center text-xs">
+                <div className="rounded-lg bg-slate-50 py-2 dark:bg-slate-800/50"><p className="font-semibold">{c.sent_count}</p><p className="text-slate-400">sent</p></div>
+                <div className="rounded-lg bg-slate-50 py-2 dark:bg-slate-800/50"><p className="font-semibold">{c.failed_count}</p><p className="text-slate-400">failed</p></div>
+                <div className="rounded-lg bg-slate-50 py-2 dark:bg-slate-800/50"><p className="font-semibold">{c.min_interval_seconds}-{c.max_interval_seconds}s</p><p className="text-slate-400">interval</p></div>
+              </div>
+              {c.last_error && <p className="text-xs text-amber-500">{c.last_error}</p>}
+
+              <div className="flex flex-wrap gap-2">
+                {c.status !== "running" ? (
+                  <Button onClick={() => action(c, c.status === "paused" ? "resume" : "start")}>
+                    {c.status === "paused" ? "Resume" : "Start"}
+                  </Button>
+                ) : (
+                  <Button variant="ghost" onClick={() => action(c, "pause")}>Pause</Button>
+                )}
+                {c.status === "running" && <Button variant="ghost" onClick={() => action(c, "stop")}>Stop</Button>}
+                <Button variant="ghost" onClick={() => setTargetsFor(c)}>Targets</Button>
+                <Button variant="ghost" onClick={() => setEditor(c)}>Edit</Button>
+                <Button variant="ghost" className="text-rose-600" onClick={() => setToDelete(c)}>Delete</Button>
+              </div>
+            </Card>
+          ))}
+        </div>
+      )}
+
+      {editor && (
+        <CampaignEditor
+          accounts={accounts}
+          campaign={editor === "new" ? null : editor}
+          onClose={() => setEditor(null)}
+          onSaved={() => {
+            setEditor(null);
+            load();
+          }}
+          notify={notify}
+        />
+      )}
+
+      {targetsFor && <TargetsModal campaign={targetsFor} onClose={() => setTargetsFor(null)} />}
+
+      <ConfirmDialog
+        open={!!toDelete}
+        title="Delete campaign"
+        message={`Delete "${toDelete?.name}"? Scheduled jobs for it will be cancelled.`}
+        confirmLabel="Delete"
+        onConfirm={() => toDelete && remove(toDelete)}
+        onCancel={() => setToDelete(null)}
+      />
+    </div>
+  );
+}
+
+function CampaignEditor({
+  accounts,
+  campaign,
+  onClose,
+  onSaved,
+  notify,
+}: {
+  accounts: Account[];
+  campaign: Campaign | null;
+  onClose: () => void;
+  onSaved: () => void;
+  notify: (k: "success" | "error" | "info", t: string) => void;
+}) {
+  const [accountId, setAccountId] = useState<number>(campaign?.account_id ?? accounts[0]?.id ?? 0);
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [groups, setGroups] = useState<Group[]>([]);
+  const [form, setForm] = useState({
+    name: campaign?.name ?? "",
+    message_ids: campaign?.message_ids ?? ([] as number[]),
+    group_ids: campaign?.group_ids ?? ([] as number[]),
+    min_interval_seconds: campaign?.min_interval_seconds ?? 60,
+    max_interval_seconds: campaign?.max_interval_seconds ?? 180,
+    daily_limit: campaign?.daily_limit ?? 50,
+    operating_hours_start: campaign?.operating_hours_start ?? "00:00",
+    operating_hours_end: campaign?.operating_hours_end ?? "23:59",
+    timezone: campaign?.timezone ?? "UTC",
+    randomize_messages: campaign?.randomize_messages ?? true,
+    randomize_order: campaign?.randomize_order ?? false,
+  });
+  const [saving, setSaving] = useState(false);
+  const [msgManagerOpen, setMsgManagerOpen] = useState(false);
+  const [newMessage, setNewMessage] = useState("");
+
+  const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
+
+  const loadLibrary = async (id: number) => {
+    const [m, g] = await Promise.all([
+      api.get<Message[]>(`/api/accounts/${id}/messages`),
+      api.get<Group[]>(`/api/accounts/${id}/groups`),
+    ]);
+    setMessages(m);
+    setGroups(g);
+  };
+
+  useEffect(() => {
+    if (accountId) loadLibrary(accountId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [accountId]);
+
+  const toggle = (ids: number[], id: number) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]);
+
+  const addMessage = async () => {
+    if (!newMessage.trim()) return;
+    const created = await api.post<Message>(`/api/accounts/${accountId}/messages`, { text: newMessage });
+    setMessages((m) => [...m, created]);
+    set({ message_ids: [...form.message_ids, created.id] });
+    setNewMessage("");
+  };
+
+  const save = async () => {
+    setSaving(true);
+    try {
+      if (campaign) {
+        await api.patch(`/api/campaigns/${campaign.id}`, form);
+      } else {
+        await api.post("/api/campaigns", { ...form, account_id: accountId });
+      }
+      notify("success", "Campaign saved");
+      onSaved();
+    } catch (e) {
+      notify("error", e instanceof Error ? e.message : "Save failed");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const memberGroups = useMemo(() => groups.filter((g) => g.membership === "member").length, [groups]);
+
+  return (
+    <Modal open onClose={onClose} title={campaign ? `Edit ${campaign.name}` : "New campaign"} wide>
+      <div className="space-y-4">
+        <div className="grid gap-4 md:grid-cols-2">
+          <Field label="Campaign name">
+            <input className="input" value={form.name} onChange={(e) => set({ name: e.target.value })} />
+          </Field>
+          <Field label="Telegram account">
+            <select className="input" value={accountId} disabled={!!campaign} onChange={(e) => setAccountId(Number(e.target.value))}>
+              {accounts.map((a) => (
+                <option key={a.id} value={a.id}>{a.name}</option>
+              ))}
+            </select>
+          </Field>
+        </div>
+
+        <div className="grid gap-4 md:grid-cols-3">
+          <Field label="Min interval (s)"><input className="input" type="number" value={form.min_interval_seconds} onChange={(e) => set({ min_interval_seconds: Number(e.target.value) })} /></Field>
+          <Field label="Max interval (s)"><input className="input" type="number" value={form.max_interval_seconds} onChange={(e) => set({ max_interval_seconds: Number(e.target.value) })} /></Field>
+          <Field label="Daily limit"><input className="input" type="number" value={form.daily_limit} onChange={(e) => set({ daily_limit: Number(e.target.value) })} /></Field>
+          <Field label="Operating hours start"><input className="input" type="time" value={form.operating_hours_start} onChange={(e) => set({ operating_hours_start: e.target.value })} /></Field>
+          <Field label="Operating hours end"><input className="input" type="time" value={form.operating_hours_end} onChange={(e) => set({ operating_hours_end: e.target.value })} /></Field>
+          <Field label="Timezone"><input className="input" value={form.timezone} onChange={(e) => set({ timezone: e.target.value })} /></Field>
+        </div>
+
+        <div className="flex flex-wrap gap-6">
+          <Toggle checked={form.randomize_messages} onChange={(v) => set({ randomize_messages: v })} label="Random message selection" />
+          <Toggle checked={form.randomize_order} onChange={(v) => set({ randomize_order: v })} label="Randomize group order" />
+        </div>
+
+        <div>
+          <div className="mb-2 flex items-center justify-between">
+            <span className="text-sm font-medium">Messages ({form.message_ids.length} selected)</span>
+            <button className="text-xs text-brand-600 hover:underline" onClick={() => setMsgManagerOpen(true)}>Manage messages</button>
+          </div>
+          <div className="max-h-40 space-y-1 overflow-y-auto rounded-lg border border-slate-200 p-2 dark:border-slate-800">
+            {messages.length === 0 && <p className="p-2 text-xs text-slate-400">No messages yet.</p>}
+            {messages.map((m) => (
+              <label key={m.id} className="flex items-start gap-2 rounded-md p-1.5 text-sm hover:bg-slate-50 dark:hover:bg-slate-800/50">
+                <input type="checkbox" checked={form.message_ids.includes(m.id)} onChange={() => set({ message_ids: toggle(form.message_ids, m.id) })} className="mt-1" />
+                <span className="line-clamp-2 text-slate-600 dark:text-slate-300">{m.text}</span>
+              </label>
+            ))}
+          </div>
+          <div className="mt-2 flex gap-2">
+            <input className="input" placeholder="Quick-add a message…" value={newMessage} onChange={(e) => setNewMessage(e.target.value)} onKeyDown={(e) => e.key === "Enter" && addMessage()} />
+            <Button variant="ghost" onClick={addMessage}>Add</Button>
+          </div>
+        </div>
+
+        <div>
+          <div className="mb-2 flex items-center justify-between">
+            <span className="text-sm font-medium">Groups ({form.group_ids.length} selected · {memberGroups} member)</span>
+            <span className="text-xs text-slate-400">Only member groups receive messages</span>
+          </div>
+          <div className="max-h-40 space-y-1 overflow-y-auto rounded-lg border border-slate-200 p-2 dark:border-slate-800">
+            {groups.length === 0 && <p className="p-2 text-xs text-slate-400">No groups yet. Add them on the Groups page.</p>}
+            {groups.map((g) => (
+              <label key={g.id} className="flex items-center gap-2 rounded-md p-1.5 text-sm hover:bg-slate-50 dark:hover:bg-slate-800/50">
+                <input type="checkbox" checked={form.group_ids.includes(g.id)} onChange={() => set({ group_ids: toggle(form.group_ids, g.id) })} />
+                <span className="truncate text-slate-600 dark:text-slate-300">{g.title || g.username || g.link}</span>
+                <span className={`ml-auto text-xs ${g.membership === "member" ? "text-emerald-500" : "text-amber-500"}`}>{g.membership}</span>
+              </label>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      <div className="mt-6 flex justify-end gap-2">
+        <Button variant="ghost" onClick={onClose}>Cancel</Button>
+        <Button onClick={save} loading={saving} disabled={!form.name || form.message_ids.length === 0}>Save campaign</Button>
+      </div>
+
+      <Modal open={msgManagerOpen} onClose={() => setMsgManagerOpen(false)} title="Messages library">
+        <div className="max-h-72 space-y-2 overflow-y-auto">
+          {messages.map((m) => (
+            <div key={m.id} className="flex items-start gap-2 rounded-lg border border-slate-200 p-2 text-sm dark:border-slate-800">
+              <span className="flex-1 text-slate-600 dark:text-slate-300">{m.text}</span>
+              <button
+                className="text-xs text-rose-500"
+                onClick={async () => {
+                  await api.del(`/api/messages/${m.id}`);
+                  setMessages((ms) => ms.filter((x) => x.id !== m.id));
+                  set({ message_ids: form.message_ids.filter((x) => x !== m.id) });
+                }}
+              >
+                Delete
+              </button>
+            </div>
+          ))}
+          {messages.length === 0 && <Empty text="No messages" />}
+        </div>
+      </Modal>
+    </Modal>
+  );
+}
+
+function TargetsModal({ campaign, onClose }: { campaign: Campaign; onClose: () => void }) {
+  const [targets, setTargets] = useState<CampaignTarget[] | null>(null);
+  useEffect(() => {
+    api.get<CampaignTarget[]>(`/api/campaigns/${campaign.id}/targets`).then(setTargets);
+  }, [campaign.id]);
+
+  return (
+    <Modal open onClose={onClose} title={`Targets · ${campaign.name}`} wide>
+      {!targets ? (
+        <div className="flex h-24 items-center justify-center text-brand-600"><Spinner /></div>
+      ) : targets.length === 0 ? (
+        <Empty text="No groups selected" />
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead className="text-left text-xs uppercase text-slate-400">
+              <tr>
+                <th className="py-2">Group</th>
+                <th>Membership</th>
+                <th>Sent</th>
+                <th>Failed</th>
+                <th>Next</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+              {targets.map((t) => (
+                <tr key={t.group_id}>
+                  <td className="max-w-[240px] truncate py-2">{t.title || t.link}</td>
+                  <td><Badge value={t.membership} map={{ member: { label: "Member", cls: "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-400" }, not_member: { label: "Not member", cls: "bg-amber-100 text-amber-700 dark:bg-amber-500/15 dark:text-amber-400" }, pending: { label: "Pending", cls: "bg-sky-100 text-sky-700 dark:bg-sky-500/15 dark:text-sky-400" }, unknown: { label: "Unknown", cls: "bg-slate-100 text-slate-600 dark:bg-slate-700/40 dark:text-slate-300" } }} /></td>
+                  <td>{t.sent_count}</td>
+                  <td>{t.failed_count}</td>
+                  <td className="text-slate-400">{fmtRelative(t.next_run_at)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Modal>
+  );
+}

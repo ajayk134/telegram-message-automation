@@ -1,0 +1,27 @@
+[Unit]
+Description=Telegram Campaign Manager (API + workers)
+After=network-online.target postgresql.service
+Wants=network-online.target
+Requires=postgresql.service
+
+[Service]
+Type=simple
+User=tgcampaign
+Group=tgcampaign
+WorkingDirectory=/opt/telegram-campaign/backend
+Environment=HOME=/var/lib/telegram-campaign
+Environment=PYTHONUNBUFFERED=1
+EnvironmentFile=/etc/telegram-campaign/doppler.env
+ExecStart=/usr/bin/doppler run --project telegram-campaign --config prd -- /opt/telegram-campaign/backend/.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8765 --proxy-headers --forwarded-allow-ips=127.0.0.1
+Restart=always
+RestartSec=5
+TimeoutStopSec=30
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ReadWritePaths=/var/lib/telegram-campaign
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target
