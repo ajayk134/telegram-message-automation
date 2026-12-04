@@ -4,7 +4,7 @@ Self-hosted, single-admin dashboard for managing Telegram messaging campaigns
 across multiple accounts. Built on Telethon (async MTProto) with a FastAPI
 backend and a React + Tailwind admin UI.
 
-- **Frontend:** React 18 + Vite + TypeScript + Tailwind CSS + Recharts
+- **Frontend:** React 19 + Vite + TypeScript + Tailwind CSS v4 + Radix UI + TanStack Table + Recharts
 - **Backend:** FastAPI + SQLAlchemy 2 (async) + asyncpg + Telethon
 - **Database:** PostgreSQL 16
 - **Scheduler:** persistent DB-backed scheduler (survives restarts)
@@ -22,6 +22,8 @@ backend and a React + Tailwind admin UI.
   create a global campaign for all/selected accounts (materialised per account).
 - Campaign workspace: filters, per-campaign detail (messages, groups, activity),
   duplication, and batch-level start/pause/stop.
+- Campaign templates, draft autosave, failed-message retry, account health &
+  FloodWait warnings, CSV export, and a keyboard command palette.
 - Group management: membership checks, authorized joining, private invite handling,
   and full FloodWait respect (never bypassed).
 - Duplicate-send prevention via a partial unique index on active jobs.

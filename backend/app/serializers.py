@@ -18,5 +18,6 @@ def account_out(account) -> dict:
         "last_name": account.last_name,
         "last_error": account.last_error,
         "last_connected_at": account.last_connected_at,
+        "flood_until": account.flood_until,
         "created_at": account.created_at,
     }

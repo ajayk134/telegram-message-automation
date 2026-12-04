@@ -79,6 +79,7 @@ class AccountOut(BaseModel):
     last_name: Optional[str] = None
     last_error: Optional[str] = None
     last_connected_at: Optional[datetime] = None
+    flood_until: Optional[datetime] = None
     created_at: datetime
 
 
@@ -265,6 +266,59 @@ class CampaignUpdate(BaseModel):
         return _validate_time(v) if v is not None else v
 
 
+class CampaignTemplateCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=160)
+    description: Optional[str] = Field(default=None, max_length=500)
+    messages: List[str] = Field(default_factory=list)
+    group_links: List[str] = Field(default_factory=list)
+    min_interval_seconds: int = Field(default=60, ge=5, le=86400)
+    max_interval_seconds: int = Field(default=180, ge=5, le=172800)
+    daily_limit: int = Field(default=50, ge=1, le=5000)
+    operating_hours_start: str = "00:00"
+    operating_hours_end: str = "23:59"
+    timezone: str = Field(default="UTC", max_length=64)
+    randomize_messages: bool = True
+    randomize_order: bool = False
+
+    @field_validator("messages")
+    @classmethod
+    def _messages(cls, v: List[str]) -> List[str]:
+        cleaned = [m.strip() for m in v if (m or "").strip()]
+        if not cleaned:
+            raise ValueError("At least one message is required")
+        for m in cleaned:
+            if len(m) > 4096:
+                raise ValueError("Each message must be 4096 characters or fewer")
+        return cleaned
+
+    @field_validator("group_links")
+    @classmethod
+    def _links(cls, v: List[str]) -> List[str]:
+        cleaned = [g.strip() for g in v if (g or "").strip()]
+        if not cleaned:
+            raise ValueError("At least one group link is required")
+        return cleaned
+
+    @field_validator("operating_hours_start", "operating_hours_end")
+    @classmethod
+    def _times(cls, v: str) -> str:
+        return _validate_time(v)
+
+
+class CampaignTemplateOut(BaseModel):
+    id: int
+    name: str
+    description: Optional[str] = None
+    config: dict
+    created_at: datetime
+
+
+class TemplateInstantiateRequest(BaseModel):
+    account_ids: Optional[List[int]] = None
+    name: Optional[str] = Field(default=None, max_length=160)
+    auto_start: bool = False
+
+
 class CampaignOut(BaseModel):
     id: int
     account_id: int
@@ -346,6 +400,7 @@ class GroupAnalytics(BaseModel):
     sent: int
     failed: int
     membership: str
+    account_name: Optional[str] = None
 
 
 class LogOut(ORMModel):

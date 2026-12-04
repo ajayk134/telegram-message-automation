@@ -24,13 +24,26 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     credentials: "same-origin",
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
+  if (res.status === 401) {
+    window.dispatchEvent(new Event("tgc:unauthorized"));
+  }
   if (res.status === 204) return undefined as T;
   const text = await res.text();
-  const data = text ? JSON.parse(text) : null;
+  let data: any = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    data = null;
+  }
   if (!res.ok) {
     const detail = data?.detail;
-    const message = typeof detail === "string" ? detail : detail?.[0]?.msg || res.statusText;
-    throw new ApiError(res.status, message);
+    const message =
+      typeof detail === "string"
+        ? detail
+        : Array.isArray(detail)
+          ? detail.map((d: any) => d?.msg ?? String(d)).join(", ")
+          : res.statusText;
+    throw new ApiError(res.status, message || "Request failed");
   }
   return data as T;
 }

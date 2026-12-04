@@ -16,13 +16,22 @@ from ..models import (
     Campaign,
     CampaignMessage,
     CampaignTarget,
+    CampaignTemplate,
     GroupTarget,
     Message,
     PendingOperation,
     SendJob,
     TelegramAccount,
 )
-from ..schemas import BulkCampaignCreate, CampaignCreate, CampaignOut, CampaignTargetOut, CampaignUpdate
+from ..schemas import (
+    BulkCampaignCreate,
+    CampaignCreate,
+    CampaignOut,
+    CampaignTargetOut,
+    CampaignTemplateCreate,
+    CampaignUpdate,
+    TemplateInstantiateRequest,
+)
 from ..security import require_csrf
 from ..telegram.util import display_link, parse_link
 
@@ -120,12 +129,18 @@ async def _validate_relations(db: AsyncSession, account_id: int, message_ids, gr
 
 async def _set_relations(db: AsyncSession, campaign: Campaign, message_ids, group_ids) -> None:
     if message_ids is not None:
-        for row in (
-            await db.execute(select(CampaignMessage).where(CampaignMessage.campaign_id == campaign.id))
-        ).scalars().all():
-            await db.delete(row)
+        existing_msgs = {
+            row.message_id: row
+            for row in (
+                await db.execute(select(CampaignMessage).where(CampaignMessage.campaign_id == campaign.id))
+            ).scalars().all()
+        }
         for mid in message_ids:
-            db.add(CampaignMessage(campaign_id=campaign.id, message_id=mid))
+            if mid not in existing_msgs:
+                db.add(CampaignMessage(campaign_id=campaign.id, message_id=mid))
+        for mid, row in existing_msgs.items():
+            if mid not in message_ids:
+                await db.delete(row)
     if group_ids is not None:
         existing = {
             t.group_id: t
@@ -229,6 +244,69 @@ async def create_campaign(payload: CampaignCreate, db: AsyncSession = Depends(ge
     return await _serialize(db, campaign)
 
 
+async def _materialize_bulk(
+    db: AsyncSession,
+    *,
+    name: str,
+    accounts,
+    messages,
+    group_links,
+    cfg: dict,
+    auto_start: bool,
+):
+    """Shared bulk materialisation used by global campaigns and templates."""
+    batch_id = uuid.uuid4().hex
+    now = datetime.now(timezone.utc)
+    created = []
+    warnings = []
+    for account in accounts:
+        message_ids = await _ensure_messages(db, account.id, messages)
+        group_ids = await _ensure_groups(db, account.id, group_links)
+        if not group_ids:
+            warnings.append(f"{account.name}: no valid group links")
+            continue
+        start = auto_start and account.status == "connected"
+        if auto_start and not start:
+            warnings.append(f"{account.name}: created as draft (account not connected)")
+        min_interval = int(cfg.get("min_interval_seconds", 60))
+        campaign = Campaign(
+            account_id=account.id,
+            batch_id=batch_id,
+            name=name,
+            status="running" if start else "draft",
+            min_interval_seconds=min_interval,
+            max_interval_seconds=max(int(cfg.get("max_interval_seconds", 180)), min_interval),
+            daily_limit=int(cfg.get("daily_limit", 50)),
+            operating_hours_start=cfg.get("operating_hours_start", "00:00"),
+            operating_hours_end=cfg.get("operating_hours_end", "23:59"),
+            timezone=cfg.get("timezone", "UTC"),
+            randomize_messages=bool(cfg.get("randomize_messages", True)),
+            randomize_order=bool(cfg.get("randomize_order", False)),
+            started_at=now if start else None,
+        )
+        db.add(campaign)
+        await db.flush()
+        for message_id in message_ids:
+            db.add(CampaignMessage(campaign_id=campaign.id, message_id=message_id))
+        for group_id in group_ids:
+            db.add(
+                CampaignTarget(
+                    campaign_id=campaign.id,
+                    group_id=group_id,
+                    next_run_at=now if start else None,
+                )
+            )
+        created.append(
+            {
+                "campaign_id": campaign.id,
+                "account_id": account.id,
+                "account": account.name,
+                "status": campaign.status,
+            }
+        )
+    return batch_id, created, warnings
+
+
 @router.post("/bulk")
 async def bulk_create_campaigns(
     payload: BulkCampaignCreate, db: AsyncSession = Depends(get_db), _=Depends(require_csrf)
@@ -241,59 +319,97 @@ async def bulk_create_campaigns(
     if not accounts:
         raise HTTPException(status_code=400, detail="No matching accounts")
 
-    batch_id = uuid.uuid4().hex
-    now = datetime.now(timezone.utc)
-    created = []
-    warnings = []
-    for account in accounts:
-        message_ids = await _ensure_messages(db, account.id, payload.messages)
-        group_ids = await _ensure_groups(db, account.id, payload.group_links)
-        if not group_ids:
-            warnings.append(f"{account.name}: no valid group links")
-            continue
-        auto_start = payload.auto_start and account.status == "connected"
-        if payload.auto_start and not auto_start:
-            warnings.append(f"{account.name}: created as draft (account not connected)")
-        campaign = Campaign(
-            account_id=account.id,
-            batch_id=batch_id,
-            name=payload.name,
-            status="running" if auto_start else "draft",
-            min_interval_seconds=payload.min_interval_seconds,
-            max_interval_seconds=max(payload.max_interval_seconds, payload.min_interval_seconds),
-            daily_limit=payload.daily_limit,
-            operating_hours_start=payload.operating_hours_start,
-            operating_hours_end=payload.operating_hours_end,
-            timezone=payload.timezone,
-            randomize_messages=payload.randomize_messages,
-            randomize_order=payload.randomize_order,
-            started_at=now if auto_start else None,
-        )
-        db.add(campaign)
-        await db.flush()
-        for message_id in message_ids:
-            db.add(CampaignMessage(campaign_id=campaign.id, message_id=message_id))
-        for group_id in group_ids:
-            db.add(
-                CampaignTarget(
-                    campaign_id=campaign.id,
-                    group_id=group_id,
-                    next_run_at=now if auto_start else None,
-                )
-            )
-        created.append(
-            {
-                "campaign_id": campaign.id,
-                "account_id": account.id,
-                "account": account.name,
-                "status": campaign.status,
-            }
-        )
+    batch_id, created, warnings = await _materialize_bulk(
+        db,
+        name=payload.name,
+        accounts=accounts,
+        messages=payload.messages,
+        group_links=payload.group_links,
+        cfg=payload.model_dump(),
+        auto_start=payload.auto_start,
+    )
     await db.commit()
     await activity.record(
         "campaigns_bulk_created",
         f"Global campaign '{payload.name}' created for {len(created)} account(s)",
         meta={"batch_id": batch_id, "accounts": len(accounts)},
+    )
+    return {"batch_id": batch_id, "created": len(created), "campaigns": created, "warnings": warnings}
+
+
+# ----------------------------------------------------------------- templates
+@router.get("/templates")
+async def list_templates(db: AsyncSession = Depends(get_db), _=Depends(require_csrf)):
+    rows = (await db.execute(select(CampaignTemplate).order_by(CampaignTemplate.id.desc()))).scalars().all()
+    return [
+        {"id": t.id, "name": t.name, "description": t.description, "config": t.config, "created_at": t.created_at}
+        for t in rows
+    ]
+
+
+@router.post("/templates", status_code=201)
+async def create_template(
+    payload: CampaignTemplateCreate, db: AsyncSession = Depends(get_db), _=Depends(require_csrf)
+):
+    template = CampaignTemplate(
+        name=payload.name,
+        description=payload.description,
+        config=payload.model_dump(exclude={"name", "description"}),
+    )
+    db.add(template)
+    await db.commit()
+    await db.refresh(template)
+    await activity.record("campaign_template_created", f"Template '{template.name}' saved")
+    return {
+        "id": template.id,
+        "name": template.name,
+        "description": template.description,
+        "config": template.config,
+        "created_at": template.created_at,
+    }
+
+
+@router.delete("/templates/{template_id}")
+async def delete_template(template_id: int, db: AsyncSession = Depends(get_db), _=Depends(require_csrf)):
+    template = await db.get(CampaignTemplate, template_id)
+    if not template:
+        raise HTTPException(status_code=404, detail="Template not found")
+    await db.delete(template)
+    await db.commit()
+    return {"ok": True}
+
+
+@router.post("/templates/{template_id}/instantiate")
+async def instantiate_template(
+    template_id: int,
+    payload: TemplateInstantiateRequest,
+    db: AsyncSession = Depends(get_db),
+    _=Depends(require_csrf),
+):
+    template = await db.get(CampaignTemplate, template_id)
+    if not template:
+        raise HTTPException(status_code=404, detail="Template not found")
+    stmt = select(TelegramAccount)
+    if payload.account_ids:
+        stmt = stmt.where(TelegramAccount.id.in_(payload.account_ids))
+    accounts = (await db.execute(stmt)).scalars().all()
+    if not accounts:
+        raise HTTPException(status_code=400, detail="No matching accounts")
+    cfg = template.config or {}
+    batch_id, created, warnings = await _materialize_bulk(
+        db,
+        name=payload.name or template.name,
+        accounts=accounts,
+        messages=cfg.get("messages", []),
+        group_links=cfg.get("group_links", []),
+        cfg=cfg,
+        auto_start=payload.auto_start,
+    )
+    await db.commit()
+    await activity.record(
+        "campaign_template_instantiated",
+        f"Template '{template.name}' used for {len(created)} account(s)",
+        meta={"batch_id": batch_id},
     )
     return {"batch_id": batch_id, "created": len(created), "campaigns": created, "warnings": warnings}
 
@@ -526,6 +642,13 @@ async def campaign_detail(campaign_id: int, db: AsyncSession = Depends(get_db), 
             )
         )
     ).scalar_one()
+    failed_jobs = (
+        await db.execute(
+            select(func.count(SendJob.id)).where(
+                SendJob.campaign_id == campaign.id, SendJob.status == "failed"
+            )
+        )
+    ).scalar_one()
 
     return {
         "campaign": data,
@@ -542,7 +665,39 @@ async def campaign_detail(campaign_id: int, db: AsyncSession = Depends(get_db), 
             for lg in logs
         ],
         "pending_jobs": pending_jobs,
+        "failed_jobs": failed_jobs,
     }
+
+
+@router.post("/{campaign_id}/retry-failed")
+async def retry_failed(campaign_id: int, db: AsyncSession = Depends(get_db), _=Depends(require_csrf)):
+    """Requeue failed deliveries for a campaign (respecting normal scheduling)."""
+    campaign = await _campaign(db, campaign_id)
+    jobs = (
+        await db.execute(
+            select(SendJob).where(SendJob.campaign_id == campaign.id, SendJob.status == "failed")
+        )
+    ).scalars().all()
+    now = datetime.now(timezone.utc)
+    for job in jobs:
+        job.status = "pending"
+        job.scheduled_at = now
+        job.error = None
+        job.attempts = 0
+    targets = (
+        await db.execute(select(CampaignTarget).where(CampaignTarget.campaign_id == campaign.id))
+    ).scalars().all()
+    for target in targets:
+        if target.next_run_at is None or target.next_run_at > now:
+            target.next_run_at = now
+    await db.commit()
+    await activity.record(
+        "campaign_retry_failed",
+        f"Requeued {len(jobs)} failed message(s)",
+        account_id=campaign.account_id,
+        campaign_id=campaign.id,
+    )
+    return {"ok": True, "retried": len(jobs)}
 
 
 @router.post("/{campaign_id}/duplicate", response_model=CampaignOut)

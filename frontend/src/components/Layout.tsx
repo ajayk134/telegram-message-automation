@@ -1,104 +1,323 @@
-import React, { useState } from "react";
-import { NavLink, Outlet } from "react-router-dom";
+import { useEffect, useMemo, useState } from "react";
+import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+import {
+  BarChart3,
+  ChevronsUpDown,
+  LayoutDashboard,
+  LogOut,
+  Menu,
+  Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Radio,
+  Search,
+  Send,
+  Settings,
+  Sun,
+  Users,
+  UsersRound,
+  ScrollText,
+  Command as CommandIcon,
+} from "lucide-react";
+import { Command } from "cmdk";
+import { cn } from "../lib/utils";
 import { useApp } from "../store";
-import { Toasts } from "./ui";
+import { Button } from "./ui/base";
+import {
+  Dialog,
+  DialogContent,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+  Sheet,
+} from "./ui/overlay";
 
 const NAV = [
-  { to: "/", label: "Overview", icon: "M3 12l9-9 9 9M5 10v10h14V10", end: true },
-  { to: "/accounts", label: "Telegram Accounts", icon: "M12 2a10 10 0 100 20 10 10 0 000-20zM2 12h20M12 2a15 15 0 010 20 15 15 0 010-20z" },
-  { to: "/campaigns", label: "Campaigns", icon: "M3 11l18-8-8 18-2-8-8-2z" },
-  { to: "/groups", label: "Groups", icon: "M17 20v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2M9 10a4 4 0 100-8 4 4 0 000 8zM23 20v-2a4 4 0 00-3-3.87" },
-  { to: "/analytics", label: "Analytics", icon: "M3 3v18h18M7 15l4-4 3 3 5-6" },
-  { to: "/logs", label: "Activity Logs", icon: "M4 4h16v16H4zM8 8h8M8 12h8M8 16h5" },
-  { to: "/settings", label: "Settings", icon: "M12 15a3 3 0 100-6 3 3 0 000 6zM19.4 15a7.65 7.65 0 000-6l2-1.5-2-3.4-2.3 1a8 8 0 00-2.6-1.5L14 1h-4l-.5 2.6A8 8 0 007 5.1l-2.3-1-2 3.4L4.6 9a7.65 7.65 0 000 6l-2 1.5 2 3.4 2.3-1a8 8 0 002.6 1.5L10 23h4l.5-2.6a8 8 0 002.6-1.5l2.3 1 2-3.4z" },
+  {
+    group: "Workspace",
+    items: [
+      { to: "/", label: "Overview", icon: LayoutDashboard, end: true },
+      { to: "/accounts", label: "Telegram Accounts", icon: Users },
+      { to: "/campaigns", label: "Campaigns", icon: Send },
+      { to: "/groups", label: "Groups", icon: UsersRound },
+    ],
+  },
+  {
+    group: "Insights",
+    items: [
+      { to: "/analytics", label: "Analytics", icon: BarChart3 },
+      { to: "/logs", label: "Activity Logs", icon: ScrollText },
+    ],
+  },
+  {
+    group: "System",
+    items: [{ to: "/settings", label: "Settings", icon: Settings }],
+  },
 ];
+
+const PAGE_TITLES: Record<string, string> = {
+  "/": "Overview",
+  "/accounts": "Telegram Accounts",
+  "/campaigns": "Campaigns",
+  "/groups": "Groups",
+  "/analytics": "Analytics",
+  "/logs": "Activity Logs",
+  "/settings": "Settings",
+};
+
+function Brand({ collapsed = false }: { collapsed?: boolean }) {
+  return (
+    <div className="flex items-center gap-2.5 px-3">
+      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-brand-500 to-brand-700 text-white shadow-lg shadow-brand-600/25">
+        <Send className="h-4.5 w-4.5" />
+      </div>
+      {!collapsed && (
+        <div className="min-w-0">
+          <p className="truncate text-sm font-semibold leading-tight">Campaign Manager</p>
+          <p className="truncate text-[11px] text-muted-foreground">Telegram automation</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SidebarNav({ collapsed, onNavigate }: { collapsed: boolean; onNavigate?: () => void }) {
+  return (
+    <nav className="flex-1 space-y-5 overflow-y-auto px-2 py-4 scrollbar-thin" aria-label="Main">
+      {NAV.map((section) => (
+        <div key={section.group}>
+          {!collapsed && (
+            <p className="px-3 pb-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground/70">
+              {section.group}
+            </p>
+          )}
+          <div className="space-y-0.5">
+            {section.items.map((item) => (
+              <NavLink
+                key={item.to}
+                to={item.to}
+                end={item.end as boolean | undefined}
+                onClick={onNavigate}
+                title={collapsed ? item.label : undefined}
+                className={({ isActive }) =>
+                  cn(
+                    "group flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
+                    collapsed && "justify-center px-0",
+                    isActive
+                      ? "bg-primary/10 text-primary"
+                      : "text-muted-foreground hover:bg-accent hover:text-foreground",
+                  )
+                }
+              >
+                <item.icon className="h-[18px] w-[18px] shrink-0" />
+                {!collapsed && <span className="truncate">{item.label}</span>}
+              </NavLink>
+            ))}
+          </div>
+        </div>
+      ))}
+    </nav>
+  );
+}
 
 export default function Layout() {
   const { admin, logout, theme, toggleTheme } = useApp();
-  const [open, setOpen] = useState(false);
+  const navigate = useNavigate();
+  const location = useLocation();
+  const [collapsed, setCollapsed] = useState(() => localStorage.getItem("sidebar") === "collapsed");
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [cmdOpen, setCmdOpen] = useState(false);
+
+  useEffect(() => {
+    localStorage.setItem("sidebar", collapsed ? "collapsed" : "expanded");
+  }, [collapsed]);
+
+  useEffect(() => {
+    setMobileOpen(false);
+  }, [location.pathname]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setCmdOpen((o) => !o);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const flat = useMemo(() => NAV.flatMap((s) => s.items), []);
 
   return (
-    <div className="flex min-h-screen">
-      {open && <div className="fixed inset-0 z-30 bg-slate-900/40 lg:hidden" onClick={() => setOpen(false)} />}
+    <div className="flex min-h-screen bg-background">
+      {/* Desktop sidebar */}
       <aside
-        className={`fixed z-40 flex h-full w-64 flex-col border-r border-slate-200 bg-white transition-transform dark:border-slate-800 dark:bg-slate-900 lg:static lg:translate-x-0 ${
-          open ? "translate-x-0" : "-translate-x-full"
-        }`}
+        className={cn(
+          "sticky top-0 hidden h-screen shrink-0 flex-col border-r border-border bg-card/60 backdrop-blur transition-[width] duration-200 lg:flex",
+          collapsed ? "w-[68px]" : "w-64",
+        )}
       >
-        <div className="flex items-center gap-2 px-5 py-5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-600 text-white">
-            <svg viewBox="0 0 24 24" className="h-5 w-5" fill="currentColor">
-              <path d="M21.5 4.5L2.9 11.6c-1 .4-1 1.7 0 2l4 1.3 1.5 4.6c.3.9 1.4 1.1 2 .4l2.2-2.2 4 2.9c.7.5 1.7.1 1.9-.8l3.2-14.3c.2-1-.8-1.7-1.7-1.3z" />
-            </svg>
-          </div>
-          <div>
-            <p className="text-sm font-semibold leading-tight">Campaign Manager</p>
-            <p className="text-xs text-slate-400">Telegram automation</p>
-          </div>
+        <div className="flex h-16 items-center justify-between">
+          <Brand collapsed={collapsed} />
+          <button
+            onClick={() => setCollapsed((c) => !c)}
+            className={cn("mr-2 rounded-md p-1.5 text-muted-foreground hover:bg-accent", collapsed && "hidden")}
+            aria-label="Collapse sidebar"
+          >
+            <PanelLeftClose className="h-4 w-4" />
+          </button>
         </div>
-        <nav className="flex-1 space-y-1 px-3 py-2">
-          {NAV.map((item) => (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              end={item.end as boolean | undefined}
-              onClick={() => setOpen(false)}
-              className={({ isActive }) =>
-                `flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition ${
-                  isActive
-                    ? "bg-brand-50 text-brand-700 dark:bg-brand-500/10 dark:text-brand-300"
-                    : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
-                }`
-              }
-            >
-              <svg viewBox="0 0 24 24" className="h-[18px] w-[18px]" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                <path d={item.icon} />
-              </svg>
-              {item.label}
-            </NavLink>
-          ))}
-        </nav>
-        <div className="border-t border-slate-100 p-3 dark:border-slate-800">
-          <div className="flex items-center justify-between rounded-lg px-3 py-2">
-            <div>
-              <p className="text-sm font-medium">{admin?.username}</p>
-              <p className="text-xs text-slate-400">Administrator</p>
+        {collapsed && (
+          <button
+            onClick={() => setCollapsed(false)}
+            className="mx-auto mb-2 rounded-md p-1.5 text-muted-foreground hover:bg-accent"
+            aria-label="Expand sidebar"
+          >
+            <PanelLeftOpen className="h-4 w-4" />
+          </button>
+        )}
+        <SidebarNav collapsed={collapsed} />
+        <div className="border-t border-border p-2">
+          {!collapsed && (
+            <div className="mb-2 flex items-center gap-2 rounded-lg bg-muted/60 px-3 py-2 text-xs text-muted-foreground">
+              <Radio className="h-3.5 w-3.5 text-emerald-500" />
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
+              System online
             </div>
-            <button onClick={logout} title="Sign out" className="rounded-lg p-2 text-slate-400 hover:bg-slate-100 hover:text-rose-600 dark:hover:bg-slate-800">
-              <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4M16 17l5-5-5-5M21 12H9" />
-              </svg>
-            </button>
-          </div>
+          )}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                className={cn(
+                  "flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left hover:bg-accent",
+                  collapsed && "justify-center",
+                )}
+              >
+                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary uppercase">
+                  {(admin?.username ?? "A").slice(0, 2)}
+                </div>
+                {!collapsed && (
+                  <>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-medium">{admin?.username}</p>
+                      <p className="truncate text-[11px] text-muted-foreground">Administrator</p>
+                    </div>
+                    <ChevronsUpDown className="h-4 w-4 text-muted-foreground" />
+                  </>
+                )}
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" side="right" className="w-52">
+              <DropdownMenuLabel>{admin?.username}</DropdownMenuLabel>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={() => navigate("/settings")}>
+                <Settings className="h-4 w-4" /> Settings
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={logout}>
+                <LogOut className="h-4 w-4" /> Sign out
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
       </aside>
 
+      {/* Mobile drawer */}
+      <Sheet open={mobileOpen} onOpenChange={setMobileOpen} side="left" title="Navigation">
+        <div className="-mx-6 -mt-5 flex h-[calc(100vh-1rem)] flex-col">
+          <div className="flex h-16 items-center">
+            <Brand />
+          </div>
+          <SidebarNav collapsed={false} onNavigate={() => setMobileOpen(false)} />
+        </div>
+      </Sheet>
+
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-20 flex items-center justify-between border-b border-slate-200 bg-white/80 px-4 py-3 backdrop-blur dark:border-slate-800 dark:bg-slate-900/80 lg:px-8">
-          <button onClick={() => setOpen(true)} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 lg:hidden">
-            <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.8">
-              <path d="M3 6h18M3 12h18M3 18h18" strokeLinecap="round" />
-            </svg>
+        <header className="sticky top-0 z-30 flex h-16 items-center gap-3 border-b border-border bg-background/80 px-4 backdrop-blur-lg lg:px-8">
+          <Button variant="ghost" size="icon" className="lg:hidden" onClick={() => setMobileOpen(true)} aria-label="Open navigation">
+            <Menu className="h-5 w-5" />
+          </Button>
+          <div className="hidden min-w-0 sm:block">
+            <p className="truncate text-sm font-medium">{PAGE_TITLES[location.pathname] ?? "Campaign Manager"}</p>
+            <p className="truncate text-xs text-muted-foreground">Telegram campaign operations</p>
+          </div>
+
+          <button
+            onClick={() => setCmdOpen(true)}
+            className="ml-auto flex h-9 items-center gap-2 rounded-lg border border-border bg-card px-3 text-sm text-muted-foreground shadow-xs transition hover:bg-accent"
+          >
+            <Search className="h-4 w-4" />
+            <span className="hidden md:inline">Search or jump to…</span>
+            <kbd className="ml-2 hidden items-center gap-0.5 rounded border border-border bg-muted px-1.5 py-0.5 text-[10px] font-medium md:inline-flex">
+              <CommandIcon className="h-2.5 w-2.5" />K
+            </kbd>
           </button>
-          <div className="hidden text-sm text-slate-400 lg:block">Automated Telegram campaign management</div>
-          <button onClick={toggleTheme} className="rounded-lg border border-slate-200 p-2 text-slate-500 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800">
-            {theme === "dark" ? (
-              <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
-                <circle cx="12" cy="12" r="4" />
-                <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
-              </svg>
-            ) : (
-              <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M21 12.8A9 9 0 1111.2 3a7 7 0 009.8 9.8z" />
-              </svg>
-            )}
-          </button>
+
+          <Button variant="ghost" size="icon" onClick={toggleTheme} aria-label="Toggle theme">
+            {theme === "dark" ? <Sun className="h-4.5 w-4.5" /> : <Moon className="h-4.5 w-4.5" />}
+          </Button>
         </header>
-        <main className="flex-1 px-4 py-6 lg:px-8">
+
+        <main className="mx-auto w-full max-w-[1600px] flex-1 px-4 py-6 lg:px-8 lg:py-8">
           <Outlet />
         </main>
       </div>
-      <Toasts />
+
+      {/* Command palette */}
+      <Dialog open={cmdOpen} onOpenChange={setCmdOpen}>
+        <DialogContent className="top-[20%] max-w-xl translate-y-0 p-0">
+          <Command className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground">
+            <div className="flex items-center border-b border-border px-3">
+              <Search className="mr-2 h-4 w-4 text-muted-foreground" />
+              <Command.Input
+                autoFocus
+                placeholder="Search pages and actions…"
+                className="h-12 w-full bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+              />
+            </div>
+            <Command.List className="max-h-80 overflow-y-auto p-2">
+              <Command.Empty className="py-6 text-center text-sm text-muted-foreground">No results.</Command.Empty>
+              <Command.Group heading="Navigate">
+                {flat.map((item) => (
+                  <Command.Item
+                    key={item.to}
+                    onSelect={() => {
+                      navigate(item.to);
+                      setCmdOpen(false);
+                    }}
+                    className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-sm aria-selected:bg-accent"
+                  >
+                    <item.icon className="h-4 w-4" /> {item.label}
+                  </Command.Item>
+                ))}
+              </Command.Group>
+              <Command.Group heading="Actions">
+                <Command.Item
+                  onSelect={() => {
+                    toggleTheme();
+                    setCmdOpen(false);
+                  }}
+                  className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-sm aria-selected:bg-accent"
+                >
+                  {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />} Toggle theme
+                </Command.Item>
+                <Command.Item
+                  onSelect={() => {
+                    logout();
+                    setCmdOpen(false);
+                  }}
+                  className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-sm aria-selected:bg-accent"
+                >
+                  <LogOut className="h-4 w-4" /> Sign out
+                </Command.Item>
+              </Command.Group>
+            </Command.List>
+          </Command>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

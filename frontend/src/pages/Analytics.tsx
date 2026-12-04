@@ -1,9 +1,14 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { BarChart3, Download, Percent, Send, TriangleAlert } from "lucide-react";
+import type { ColumnDef } from "@tanstack/react-table";
 import { api } from "../api";
-import { Card, Empty, MembershipBadge, Spinner, Stat, usePolling } from "../components/ui";
-import type { AccountAnalytics, GroupAnalytics, Overview, TimeseriesPoint } from "../types";
-import { fmtNumber } from "../utils";
+import { Badge, Button, Card, CardContent, CardHeader, CardTitle } from "../components/ui/base";
+import { DataTable } from "../components/ui/data-table";
+import { EmptyState, MembershipBadge, PageHeader, Spinner, StatCard, StatusBadge } from "../components/ui/nav";
+import { usePolling } from "../lib/hooks";
+import type { AccountAnalytics, CampaignComparison, GroupAnalytics, Overview, TimeseriesPoint } from "../types";
+import { downloadCsv, fmtDate, fmtRelative } from "../utils";
 
 const PERIODS = [
   { key: "daily", label: "Daily", days: 30 },
@@ -21,114 +26,168 @@ export default function Analytics() {
   );
   const accounts = usePolling<AccountAnalytics[]>(() => api.get("/api/analytics/accounts"), 15000);
   const groups = usePolling<GroupAnalytics[]>(() => api.get("/api/analytics/groups"), 15000);
+  const campaigns = usePolling<CampaignComparison[]>(() => api.get("/api/analytics/campaigns"), 15000);
+
+  const accountCols = useMemo<ColumnDef<AccountAnalytics, any>[]>(
+    () => [
+      { accessorKey: "name", header: "Account", cell: ({ row }) => <span className="font-medium">{row.original.name}</span> },
+      { accessorKey: "status", header: "Status", cell: ({ row }) => <StatusBadge status={row.original.status} /> },
+      { accessorKey: "sent", header: "Sent", cell: ({ row }) => <span className="text-emerald-600 dark:text-emerald-400">{row.original.sent}</span> },
+      { accessorKey: "failed", header: "Failed", cell: ({ row }) => <span className="text-rose-600 dark:text-rose-400">{row.original.failed}</span> },
+      { accessorKey: "pending", header: "Pending", cell: ({ row }) => <span className="text-muted-foreground">{row.original.pending}</span> },
+    ],
+    [],
+  );
+
+  const groupCols = useMemo<ColumnDef<GroupAnalytics, any>[]>(
+    () => [
+      { accessorKey: "title", header: "Group", cell: ({ row }) => <span className="font-medium">{row.original.title || row.original.link}</span> },
+      { accessorKey: "account_name", header: "Account", cell: ({ row }) => <span className="text-muted-foreground">{row.original.account_name ?? "—"}</span> },
+      { accessorKey: "membership", header: "Membership", cell: ({ row }) => <MembershipBadge membership={row.original.membership} /> },
+      { accessorKey: "sent", header: "Sent", cell: ({ row }) => <span className="text-emerald-600 dark:text-emerald-400">{row.original.sent}</span> },
+      { accessorKey: "failed", header: "Failed", cell: ({ row }) => <span className="text-rose-600 dark:text-rose-400">{row.original.failed}</span> },
+    ],
+    [],
+  );
+
+  const campaignCols = useMemo<ColumnDef<CampaignComparison, any>[]>(
+    () => [
+      { accessorKey: "name", header: "Campaign", cell: ({ row }) => <span className="font-medium">{row.original.name}</span> },
+      { accessorKey: "account_name", header: "Account" },
+      { accessorKey: "status", header: "Status", cell: ({ row }) => <StatusBadge status={row.original.status} /> },
+      { accessorKey: "sent", header: "Sent" },
+      { accessorKey: "failed", header: "Failed" },
+      {
+        accessorKey: "success_rate",
+        header: "Success",
+        cell: ({ row }) =>
+          row.original.sent + row.original.failed === 0 ? (
+            <span className="text-muted-foreground">—</span>
+          ) : (
+            <Badge variant={row.original.success_rate >= 90 ? "success" : row.original.success_rate >= 60 ? "warning" : "destructive"}>
+              {row.original.success_rate}%
+            </Badge>
+          ),
+      },
+      { accessorKey: "last_run_at", header: "Last run", cell: ({ row }) => <span className="text-muted-foreground">{fmtRelative(row.original.last_run_at)}</span> },
+    ],
+    [],
+  );
+
+  if (!overview.data) {
+    return <div className="flex h-72 items-center justify-center text-primary"><Spinner className="h-6 w-6" /></div>;
+  }
+  const o = overview.data;
+  const successRate = o.messages_sent + o.messages_failed > 0
+    ? Math.round((o.messages_sent / (o.messages_sent + o.messages_failed)) * 100)
+    : 100;
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-semibold">Analytics</h1>
-          <p className="text-sm text-slate-400">Delivery performance across accounts and groups</p>
-        </div>
-        <div className="flex rounded-lg border border-slate-200 p-0.5 dark:border-slate-800">
-          {PERIODS.map((p) => (
-            <button
-              key={p.key}
-              onClick={() => setPeriod(p)}
-              className={`rounded-md px-3 py-1.5 text-sm font-medium transition ${period.key === p.key ? "bg-brand-600 text-white" : "text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"}`}
-            >
-              {p.label}
-            </button>
-          ))}
-        </div>
+      <PageHeader
+        title="Analytics"
+        description="Delivery performance, campaign comparisons and audience quality."
+        icon={<BarChart3 className="h-5 w-5" />}
+        actions={
+          <div className="flex rounded-lg border border-border p-0.5">
+            {PERIODS.map((p) => (
+              <button
+                key={p.key}
+                onClick={() => setPeriod(p)}
+                className={`rounded-md px-3 py-1.5 text-sm font-medium transition ${
+                  period.key === p.key ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-accent"
+                }`}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+        }
+      />
+
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <StatCard label="Total sent" value={o.messages_sent} icon={<Send className="h-4 w-4" />} tone="primary" animate />
+        <StatCard label="Total failed" value={o.messages_failed} icon={<TriangleAlert className="h-4 w-4" />} tone="danger" animate />
+        <StatCard label="Pending" value={o.messages_pending} icon={<BarChart3 className="h-4 w-4" />} animate />
+        <StatCard label="Success rate" value={`${successRate}%`} icon={<Percent className="h-4 w-4" />} tone="success" />
       </div>
 
-      {overview.data && (
-        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-          <Stat label="Total sent" value={fmtNumber(overview.data.messages_sent)} tone="brand" />
-          <Stat label="Total failed" value={fmtNumber(overview.data.messages_failed)} tone="danger" />
-          <Stat label="Pending" value={fmtNumber(overview.data.messages_pending)} />
-          <Stat
-            label="Success rate"
-            value={`${
-              overview.data.messages_sent + overview.data.messages_failed > 0
-                ? Math.round((overview.data.messages_sent / (overview.data.messages_sent + overview.data.messages_failed)) * 100)
-                : 100
-            }%`}
-            tone="success"
-          />
-        </div>
-      )}
+      <Card>
+        <CardHeader className="flex-row items-center justify-between">
+          <CardTitle>Delivery over time</CardTitle>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => downloadCsv(`delivery-${period.key}.csv`, (series.data ?? []) as unknown as Record<string, unknown>[])}
+          >
+            <Download className="h-4 w-4" /> Export
+          </Button>
+        </CardHeader>
+        <CardContent>
+          <div className="h-80">
+            {(series.data ?? []).length === 0 ? (
+              <div className="flex h-full items-center justify-center rounded-xl border border-dashed border-border">
+                <EmptyState icon={<BarChart3 className="h-5 w-5" />} title="No delivery data yet" description="Run a campaign to populate delivery analytics." />
+              </div>
+            ) : (
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={series.data || []} margin={{ left: -18, right: 8, top: 4 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" vertical={false} />
+                <XAxis dataKey="bucket" tick={{ fontSize: 11 }} tickLine={false} axisLine={false} stroke="var(--color-muted-foreground)" />
+                <YAxis tick={{ fontSize: 11 }} tickLine={false} axisLine={false} allowDecimals={false} stroke="var(--color-muted-foreground)" />
+                <Tooltip contentStyle={{ borderRadius: 12, border: "1px solid var(--color-border)", background: "var(--color-card)", color: "var(--color-card-foreground)", fontSize: 12 }} />
+                <Legend wrapperStyle={{ fontSize: 12 }} />
+                <Bar dataKey="sent" fill="var(--color-primary)" radius={[4, 4, 0, 0]} name="Sent" />
+                <Bar dataKey="failed" fill="#f43f5e" radius={[4, 4, 0, 0]} name="Failed" />
+              </BarChart>
+            </ResponsiveContainer>
+            )}
+          </div>
+        </CardContent>
+      </Card>
 
       <Card>
-        <h2 className="mb-4 text-sm font-semibold">Delivery over time</h2>
-        <div className="h-72">
-          <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={series.data || []} margin={{ left: -20, right: 8, top: 4 }}>
-              <CartesianGrid strokeDasharray="3 3" className="stroke-slate-100 dark:stroke-slate-800" vertical={false} />
-              <XAxis dataKey="bucket" tick={{ fontSize: 11 }} tickLine={false} axisLine={false} />
-              <YAxis tick={{ fontSize: 11 }} tickLine={false} axisLine={false} allowDecimals={false} />
-              <Tooltip contentStyle={{ borderRadius: 12, border: "1px solid #e2e8f0", fontSize: 12 }} />
-              <Legend wrapperStyle={{ fontSize: 12 }} />
-              <Bar dataKey="sent" fill="#3366ff" radius={[4, 4, 0, 0]} name="Sent" />
-              <Bar dataKey="failed" fill="#f43f5e" radius={[4, 4, 0, 0]} name="Failed" />
-            </BarChart>
-          </ResponsiveContainer>
-        </div>
+        <CardHeader className="flex-row items-center justify-between">
+          <div>
+            <CardTitle>Campaign comparison</CardTitle>
+            <p className="text-xs text-muted-foreground">Compare performance across every campaign</p>
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => downloadCsv("campaigns.csv", (campaigns.data ?? []) as unknown as Record<string, unknown>[])}
+          >
+            <Download className="h-4 w-4" /> Export
+          </Button>
+        </CardHeader>
+        <CardContent>
+          <DataTable
+            columns={campaignCols}
+            data={campaigns.data ?? []}
+            searchPlaceholder="Search campaigns…"
+            pageSize={8}
+            emptyTitle="No campaign data yet"
+            emptyDescription="Create and run a campaign to see comparisons."
+          />
+        </CardContent>
       </Card>
 
       <div className="grid gap-6 xl:grid-cols-2">
         <Card>
-          <h2 className="mb-4 text-sm font-semibold">Per-account performance</h2>
-          {!accounts.data ? (
-            <div className="flex h-24 items-center justify-center text-brand-600"><Spinner /></div>
-          ) : accounts.data.length === 0 ? (
-            <Empty text="No data" />
-          ) : (
-            <table className="w-full text-sm">
-              <thead className="text-left text-xs uppercase text-slate-400">
-                <tr><th className="py-2">Account</th><th>Sent</th><th>Failed</th><th>Pending</th></tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {accounts.data.map((a) => (
-                  <tr key={a.account_id}>
-                    <td className="py-2 font-medium">{a.name}</td>
-                    <td className="text-emerald-500">{a.sent}</td>
-                    <td className="text-rose-500">{a.failed}</td>
-                    <td className="text-slate-400">{a.pending}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
+          <CardHeader><CardTitle>Per-account performance</CardTitle></CardHeader>
+          <CardContent>
+            <DataTable columns={accountCols} data={accounts.data ?? []} searchPlaceholder="Search accounts…" pageSize={6} emptyTitle="No accounts" />
+          </CardContent>
         </Card>
-
         <Card>
-          <h2 className="mb-4 text-sm font-semibold">Per-group delivery</h2>
-          {!groups.data ? (
-            <div className="flex h-24 items-center justify-center text-brand-600"><Spinner /></div>
-          ) : groups.data.length === 0 ? (
-            <Empty text="No data" />
-          ) : (
-            <div className="max-h-80 overflow-y-auto">
-              <table className="w-full text-sm">
-                <thead className="sticky top-0 bg-white text-left text-xs uppercase text-slate-400 dark:bg-slate-900">
-                  <tr><th className="py-2">Group</th><th>Status</th><th>Sent</th><th>Failed</th></tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {groups.data.map((g) => (
-                    <tr key={g.group_id}>
-                      <td className="max-w-[200px] truncate py-2">{g.title || g.link}</td>
-                      <td><MembershipBadge value={g.membership} /></td>
-                      <td className="text-emerald-500">{g.sent}</td>
-                      <td className="text-rose-500">{g.failed}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
+          <CardHeader><CardTitle>Per-group delivery</CardTitle></CardHeader>
+          <CardContent>
+            <DataTable columns={groupCols} data={groups.data ?? []} searchPlaceholder="Search groups…" pageSize={6} emptyTitle="No groups" />
+          </CardContent>
         </Card>
       </div>
+
+      <p className="text-right text-xs text-muted-foreground">Last refreshed {fmtDate(new Date().toISOString())}</p>
     </div>
   );
 }

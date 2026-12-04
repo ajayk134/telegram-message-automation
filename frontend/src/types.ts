@@ -16,6 +16,7 @@ export interface Account {
   last_name?: string | null;
   last_error?: string | null;
   last_connected_at?: string | null;
+  flood_until?: string | null;
   created_at: string;
 }
 
@@ -138,4 +139,35 @@ export interface GroupAnalytics {
   sent: number;
   failed: number;
   membership: string;
+  account_name?: string | null;
+}
+
+export interface CampaignDetail {
+  campaign: Campaign;
+  messages: { id: number; text: string; enabled: boolean }[];
+  targets: CampaignTarget[];
+  logs: { id: number; created_at: string; level: string; event: string; message: string }[];
+  pending_jobs: number;
+  failed_jobs: number;
+}
+
+export interface CampaignTemplate {
+  id: number;
+  name: string;
+  description?: string | null;
+  config: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface CampaignComparison {
+  campaign_id: number;
+  name: string;
+  account_name: string;
+  status: string;
+  sent: number;
+  failed: number;
+  pending: number;
+  success_rate: number;
+  last_run_at?: string | null;
+  next_run_at?: string | null;
 }

@@ -155,6 +155,11 @@ async def per_group(
     if account_id is not None:
         stmt = stmt.where(GroupTarget.account_id == account_id)
     groups = (await db.execute(stmt)).scalars().all()
+    account_ids = {g.account_id for g in groups}
+    accounts = {
+        a.id: a.name
+        for a in (await db.execute(select(TelegramAccount).where(TelegramAccount.id.in_(account_ids)))).scalars().all()
+    } if account_ids else {}
     return [
         GroupAnalytics(
             group_id=g.id,
@@ -163,6 +168,54 @@ async def per_group(
             sent=g.sent_count,
             failed=g.failed_count,
             membership=g.membership,
+            account_name=accounts.get(g.account_id),
         )
         for g in groups
     ]
+
+
+@router.get("/campaigns")
+async def per_campaign(db: AsyncSession = Depends(get_db), _=Depends(require_csrf)):
+    """Campaign comparison data for the analytics workspace."""
+    campaigns = (await db.execute(select(Campaign).order_by(Campaign.id.desc()))).scalars().all()
+    out = []
+    for campaign in campaigns:
+        sent = (
+            await db.execute(
+                select(func.count(SendJob.id)).where(
+                    SendJob.campaign_id == campaign.id, SendJob.status == "sent"
+                )
+            )
+        ).scalar_one()
+        failed = (
+            await db.execute(
+                select(func.count(SendJob.id)).where(
+                    SendJob.campaign_id == campaign.id, SendJob.status == "failed"
+                )
+            )
+        ).scalar_one()
+        pending = (
+            await db.execute(
+                select(func.count(SendJob.id)).where(
+                    SendJob.campaign_id == campaign.id,
+                    SendJob.status.in_(["pending", "sending"]),
+                )
+            )
+        ).scalar_one()
+        account = await db.get(TelegramAccount, campaign.account_id)
+        total = sent + failed
+        out.append(
+            {
+                "campaign_id": campaign.id,
+                "name": campaign.name,
+                "account_name": account.name if account else "—",
+                "status": campaign.status,
+                "sent": sent,
+                "failed": failed,
+                "pending": pending,
+                "success_rate": round((sent / total) * 100) if total else 100,
+                "last_run_at": campaign.last_run_at,
+                "next_run_at": campaign.next_run_at,
+            }
+        )
+    return out

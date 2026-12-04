@@ -1,40 +1,64 @@
+import { lazy, Suspense } from "react";
 import { Route, Routes } from "react-router-dom";
 import Layout from "./components/Layout";
-import { Spinner } from "./components/ui";
+import { Toaster } from "./components/ui/overlay";
+import { Spinner } from "./components/ui/nav";
 import { useApp } from "./store";
-import Accounts from "./pages/Accounts";
-import Analytics from "./pages/Analytics";
-import Campaigns from "./pages/Campaigns";
-import Groups from "./pages/Groups";
 import Login from "./pages/Login";
-import Logs from "./pages/Logs";
-import Overview from "./pages/Overview";
-import Settings from "./pages/Settings";
+
+const Overview = lazy(() => import("./pages/Overview"));
+const Accounts = lazy(() => import("./pages/Accounts"));
+const Campaigns = lazy(() => import("./pages/Campaigns"));
+const Groups = lazy(() => import("./pages/Groups"));
+const Analytics = lazy(() => import("./pages/Analytics"));
+const Logs = lazy(() => import("./pages/Logs"));
+const Settings = lazy(() => import("./pages/Settings"));
+
+function PageFallback() {
+  return (
+    <div className="flex h-72 items-center justify-center text-primary">
+      <Spinner className="h-6 w-6" />
+    </div>
+  );
+}
 
 export default function App() {
-  const { admin, loading } = useApp();
+  const { admin, loading, theme } = useApp();
 
   if (loading) {
     return (
-      <div className="flex h-screen items-center justify-center text-brand-600">
-        <Spinner className="h-8 w-8" />
+      <div className="flex h-screen flex-col items-center justify-center gap-3 text-primary">
+        <Spinner className="h-7 w-7" />
+        <p className="text-sm text-muted-foreground">Loading workspace…</p>
       </div>
     );
   }
 
-  if (!admin) return <Login />;
+  if (!admin) {
+    return (
+      <>
+        <Login />
+        <Toaster theme={theme} />
+      </>
+    );
+  }
 
   return (
-    <Routes>
-      <Route element={<Layout />}>
-        <Route path="/" element={<Overview />} />
-        <Route path="/accounts" element={<Accounts />} />
-        <Route path="/campaigns" element={<Campaigns />} />
-        <Route path="/groups" element={<Groups />} />
-        <Route path="/analytics" element={<Analytics />} />
-        <Route path="/logs" element={<Logs />} />
-        <Route path="/settings" element={<Settings />} />
-      </Route>
-    </Routes>
+    <>
+      <Suspense fallback={<PageFallback />}>
+        <Routes>
+          <Route element={<Layout />}>
+            <Route path="/" element={<Overview />} />
+            <Route path="/accounts" element={<Accounts />} />
+            <Route path="/campaigns" element={<Campaigns />} />
+            <Route path="/groups" element={<Groups />} />
+            <Route path="/analytics" element={<Analytics />} />
+            <Route path="/logs" element={<Logs />} />
+            <Route path="/settings" element={<Settings />} />
+          </Route>
+        </Routes>
+      </Suspense>
+      <Toaster theme={theme} />
+    </>
   );
 }
