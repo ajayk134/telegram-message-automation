@@ -3,7 +3,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import { DndContext, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { ArrowLeft, ArrowRight, Bold, Bookmark, Check, Clock, Code, GripVertical, Italic, Layers, Loader2, MessageSquare, Plus, Rocket, Send, Sparkles, Strikethrough, Trash2, UsersRound } from "lucide-react";
+import { ArrowLeft, ArrowRight, Bold, Bookmark, Check, Clock, Code, GripVertical, Italic, Layers, Loader2, MessageSquare, Plus, Rocket, Send, Sparkles, Strikethrough, Trash2, UsersRound, X } from "lucide-react";
 import { api } from "../api";
 import { useApp } from "../store";
 import { Badge, Button, Card, CardContent, Input, Label, Progress, Select, Switch, Textarea } from "../components/ui/base";
@@ -29,6 +29,18 @@ const emptyForm = (): Form => ({
   daily_limit: 50, operating_hours_start: "00:00", operating_hours_end: "23:59", timezone: "UTC",
   randomize_messages: true, randomize_order: false, scheduled_start_at: "", max_sends_per_target: 0,
 });
+const pad2 = (n: number) => String(n).padStart(2, "0");
+const timeOptions = (current: string): string[] => {
+  const out: string[] = [];
+  for (let m = 0; m < 24 * 60; m += 15) out.push(`${pad2(Math.floor(m / 60))}:${pad2(m % 60)}`);
+  if (current && !out.includes(current)) out.push(current);
+  return out.sort();
+};
+const fmtTimeLabel = (value: string): string => {
+  const [h, m] = value.split(":").map(Number);
+  if (Number.isNaN(h) || Number.isNaN(m)) return value;
+  return new Date(2000, 0, 1, h, m).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+};
 const toLocal = (iso?: string | null) => { if (!iso) return ""; const d = new Date(iso); if (isNaN(d.getTime())) return ""; const p = (n: number) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`; };
 
 function SortableMessage({ m, onRemove }: { m: Message; onRemove: () => void }) {
@@ -326,17 +338,38 @@ export default function CampaignBuilder() {
 
             {step === 3 && (
               <div className="space-y-4">
-                <div className="grid gap-4 sm:grid-cols-3">
-                  <div className="space-y-1.5"><Label htmlFor="campaign-min">Min interval (s)</Label><Input id="campaign-min" type="number" value={form.min_interval_seconds} onChange={(e) => set({ min_interval_seconds: Number(e.target.value) })} /></div>
-                  <div className="space-y-1.5"><Label htmlFor="campaign-max">Max interval (s)</Label><Input id="campaign-max" type="number" value={form.max_interval_seconds} onChange={(e) => set({ max_interval_seconds: Number(e.target.value) })} /></div>
-                  <div className="space-y-1.5"><Label htmlFor="campaign-daily">Daily limit</Label><Input id="campaign-daily" type="number" value={form.daily_limit} onChange={(e) => set({ daily_limit: Number(e.target.value) })} /></div>
-                  <div className="space-y-1.5"><Label htmlFor="campaign-window-start">Window start</Label><Input id="campaign-window-start" type="time" value={form.operating_hours_start} onChange={(e) => set({ operating_hours_start: e.target.value })} /></div>
-                  <div className="space-y-1.5"><Label htmlFor="campaign-window-end">Window end</Label><Input id="campaign-window-end" type="time" value={form.operating_hours_end} onChange={(e) => set({ operating_hours_end: e.target.value })} /></div>
-                  <div className="space-y-1.5"><Label htmlFor="campaign-timezone">Timezone</Label><Input id="campaign-timezone" value={form.timezone} onChange={(e) => set({ timezone: e.target.value })} /></div>
+                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                  <div className="min-w-0 space-y-1.5"><Label htmlFor="campaign-min">Min interval (s)</Label><Input id="campaign-min" type="number" value={form.min_interval_seconds} onChange={(e) => set({ min_interval_seconds: Number(e.target.value) })} /></div>
+                  <div className="min-w-0 space-y-1.5"><Label htmlFor="campaign-max">Max interval (s)</Label><Input id="campaign-max" type="number" value={form.max_interval_seconds} onChange={(e) => set({ max_interval_seconds: Number(e.target.value) })} /></div>
+                  <div className="min-w-0 space-y-1.5"><Label htmlFor="campaign-daily">Daily limit</Label><Input id="campaign-daily" type="number" value={form.daily_limit} onChange={(e) => set({ daily_limit: Number(e.target.value) })} /></div>
+                  <div className="min-w-0 space-y-1.5">
+                    <Label htmlFor="campaign-window-start">Window start</Label>
+                    <Select id="campaign-window-start" value={form.operating_hours_start} onChange={(e) => set({ operating_hours_start: e.target.value })}>
+                      {timeOptions(form.operating_hours_start).map((t) => <option key={t} value={t}>{fmtTimeLabel(t)}</option>)}
+                    </Select>
+                  </div>
+                  <div className="min-w-0 space-y-1.5">
+                    <Label htmlFor="campaign-window-end">Window end</Label>
+                    <Select id="campaign-window-end" value={form.operating_hours_end} onChange={(e) => set({ operating_hours_end: e.target.value })}>
+                      {timeOptions(form.operating_hours_end).map((t) => <option key={t} value={t}>{fmtTimeLabel(t)}</option>)}
+                    </Select>
+                  </div>
+                  <div className="min-w-0 space-y-1.5"><Label htmlFor="campaign-timezone">Timezone</Label><Input id="campaign-timezone" value={form.timezone} onChange={(e) => set({ timezone: e.target.value })} /></div>
                 </div>
                 <div className="grid gap-4 sm:grid-cols-2">
-                  <div className="space-y-1.5"><Label htmlFor="campaign-start-at">Start at (optional)</Label><Input id="campaign-start-at" type="datetime-local" value={form.scheduled_start_at} onChange={(e) => set({ scheduled_start_at: e.target.value })} /><p className="text-[11px] text-muted-foreground">Hold the campaign until this instant.</p></div>
-                  <div className="space-y-1.5"><Label htmlFor="campaign-quota">Sends per group (0 = unlimited)</Label><Input id="campaign-quota" type="number" min={0} value={form.max_sends_per_target} onChange={(e) => set({ max_sends_per_target: Number(e.target.value) })} /><p className="text-[11px] text-muted-foreground">Finite campaigns complete automatically.</p></div>
+                  <div className="min-w-0 space-y-1.5">
+                    <Label htmlFor="campaign-start-at">Start at (optional)</Label>
+                    <div className="flex min-w-0 items-center gap-2">
+                      <Input id="campaign-start-at" type="datetime-local" value={form.scheduled_start_at} onChange={(e) => set({ scheduled_start_at: e.target.value })} className="min-w-0 flex-1" />
+                      {form.scheduled_start_at && (
+                        <Button variant="ghost" size="icon-sm" onClick={() => set({ scheduled_start_at: "" })} aria-label="Clear start time" title="Clear start time">
+                          <X className="h-3.5 w-3.5" />
+                        </Button>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-muted-foreground">Hold the campaign until this instant.</p>
+                  </div>
+                  <div className="min-w-0 space-y-1.5"><Label htmlFor="campaign-quota">Sends per group (0 = unlimited)</Label><Input id="campaign-quota" type="number" min={0} value={form.max_sends_per_target} onChange={(e) => set({ max_sends_per_target: Number(e.target.value) })} /><p className="text-[11px] text-muted-foreground">Finite campaigns complete automatically.</p></div>
                 </div>
                 <div className="flex flex-wrap gap-6 pt-1">
                   <label className="flex items-center gap-2 text-[13px]"><Switch checked={form.randomize_messages} onCheckedChange={(v) => set({ randomize_messages: v })} /> Random messages</label>
