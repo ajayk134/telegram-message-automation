@@ -3,6 +3,7 @@ import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
   BarChart3,
   ChevronsUpDown,
+  Gauge,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -49,6 +50,7 @@ const NAV = [
     group: "Insights",
     items: [
       { to: "/analytics", label: "Analytics", icon: BarChart3 },
+      { to: "/deliveries", label: "Deliveries", icon: Gauge },
       { to: "/logs", label: "Activity Logs", icon: ScrollText },
     ],
   },
@@ -64,6 +66,7 @@ const PAGE_TITLES: Record<string, string> = {
   "/campaigns": "Campaigns",
   "/groups": "Groups",
   "/analytics": "Analytics",
+  "/deliveries": "Deliveries",
   "/logs": "Activity Logs",
   "/settings": "Settings",
 };

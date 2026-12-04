@@ -795,10 +795,17 @@ class AccountWorker:
                 target.sent_count += 1
                 target.last_sent_at = now
                 target.last_error = None
-                interval = random.randint(
-                    max(5, campaign.min_interval_seconds), max(campaign.min_interval_seconds, campaign.max_interval_seconds)
-                )
-                target.next_run_at = now + timedelta(seconds=interval)
+                if campaign.max_sends_per_target and target.sent_count >= campaign.max_sends_per_target:
+                    # Group finished its quota for this campaign.
+                    target.enabled = False
+                    target.next_run_at = None
+                    interval = None
+                else:
+                    interval = random.randint(
+                        max(5, campaign.min_interval_seconds),
+                        max(campaign.min_interval_seconds, campaign.max_interval_seconds),
+                    )
+                    target.next_run_at = now + timedelta(seconds=interval)
             campaign.next_run_at = target.next_run_at if target and target.next_run_at else campaign.next_run_at
             await db.commit()
             await activity.record(

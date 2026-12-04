@@ -1,6 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 import { BookmarkPlus, Check, Loader2, Send, Trash2 } from "lucide-react";
 import { api } from "../../api";
+
+function toLocalInput(iso: string): string {
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
 import { Badge, Button, Input, Label, Switch, Textarea } from "../ui/base";
 import {
   Dialog,
@@ -41,6 +48,8 @@ export function CampaignEditor({
     timezone: campaign?.timezone ?? "UTC",
     randomize_messages: campaign?.randomize_messages ?? true,
     randomize_order: campaign?.randomize_order ?? false,
+    scheduled_start_at: campaign?.scheduled_start_at ? toLocalInput(campaign.scheduled_start_at) : "",
+    max_sends_per_target: campaign?.max_sends_per_target ?? 0,
   });
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
@@ -55,6 +64,11 @@ export function CampaignEditor({
     setForm((f) => ({ ...f, ...patch }));
     if (campaign) setDirty(true);
   };
+
+  const payload = () => ({
+    ...form,
+    scheduled_start_at: form.scheduled_start_at ? new Date(form.scheduled_start_at).toISOString() : null,
+  });
 
   useEffect(() => {
     if (!accountId) return;
@@ -73,7 +87,7 @@ export function CampaignEditor({
     if (!campaign || !dirty) return;
     const id = setTimeout(async () => {
       try {
-        await api.patch(`/api/campaigns/${campaign.id}`, form);
+        await api.patch(`/api/campaigns/${campaign.id}`, payload());
         setDirty(false);
         setSavedAt(Date.now());
       } catch (e) {
@@ -100,10 +114,10 @@ export function CampaignEditor({
     setSaving(true);
     try {
       if (campaign) {
-        await api.patch(`/api/campaigns/${campaign.id}`, form);
+        await api.patch(`/api/campaigns/${campaign.id}`, payload());
         notify("success", "Campaign saved");
       } else {
-        await api.post("/api/campaigns", { ...form, account_id: accountId });
+        await api.post("/api/campaigns", { ...payload(), account_id: accountId });
         notify("success", "Campaign created");
       }
       onSaved();
@@ -129,6 +143,7 @@ export function CampaignEditor({
         timezone: form.timezone,
         randomize_messages: form.randomize_messages,
         randomize_order: form.randomize_order,
+        max_sends_per_target: form.max_sends_per_target,
       });
       notify("success", "Template saved");
       setTemplateOpen(false);
@@ -227,6 +242,18 @@ export function CampaignEditor({
               <div className="space-y-1.5"><Label htmlFor="c-start" className="text-xs text-muted-foreground">Start</Label><Input id="c-start" type="time" value={form.operating_hours_start} onChange={(e) => set({ operating_hours_start: e.target.value })} /></div>
               <div className="space-y-1.5"><Label htmlFor="c-end" className="text-xs text-muted-foreground">End</Label><Input id="c-end" type="time" value={form.operating_hours_end} onChange={(e) => set({ operating_hours_end: e.target.value })} /></div>
               <div className="space-y-1.5"><Label htmlFor="c-tz" className="text-xs text-muted-foreground">Timezone</Label><Input id="c-tz" value={form.timezone} onChange={(e) => set({ timezone: e.target.value })} /></div>
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="c-sched" className="text-xs text-muted-foreground">Start at (optional)</Label>
+                <Input id="c-sched" type="datetime-local" value={form.scheduled_start_at} onChange={(e) => set({ scheduled_start_at: e.target.value })} />
+                <p className="text-[11px] text-muted-foreground">Hold the campaign until this date &amp; time.</p>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="c-runs" className="text-xs text-muted-foreground">Sends per group (0 = unlimited)</Label>
+                <Input id="c-runs" type="number" min={0} value={form.max_sends_per_target} onChange={(e) => set({ max_sends_per_target: Number(e.target.value) })} />
+                <p className="text-[11px] text-muted-foreground">Finite campaigns complete automatically once each group reaches the cap.</p>
+              </div>
             </div>
             <div className="flex flex-wrap gap-6 pt-1">
               <label className="flex items-center gap-2 text-sm"><Switch checked={form.randomize_messages} onCheckedChange={(v) => set({ randomize_messages: v })} /> Random messages</label>

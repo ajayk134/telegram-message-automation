@@ -40,6 +40,10 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _aware(dt: datetime) -> datetime:
+    return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+
+
 def _tz(name: str) -> ZoneInfo:
     try:
         return ZoneInfo(name or "UTC")
@@ -49,6 +53,14 @@ def _tz(name: str) -> ZoneInfo:
 
 def _day_start(tz: ZoneInfo) -> datetime:
     return _now().astimezone(tz).replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
+
+
+def campaign_complete(max_sends_per_target: int, sent_counts) -> bool:
+    """A finite campaign is complete once every target reached its send cap."""
+    counts = list(sent_counts)
+    return bool(max_sends_per_target) and bool(counts) and all(
+        c >= max_sends_per_target for c in counts
+    )
 
 
 class Scheduler:
@@ -120,16 +132,42 @@ class Scheduler:
             campaign.last_error = "Account not connected"
             return
 
+        now = _now()
+        # Deferred start: hold all work until the scheduled instant.
+        if campaign.scheduled_start_at and _aware(campaign.scheduled_start_at) > now:
+            campaign.last_error = None
+            campaign.next_run_at = _aware(campaign.scheduled_start_at)
+            return
+
         tz = _tz(campaign.timezone)
-        targets = (
+        all_targets = (
             await db.execute(
-                select(CampaignTarget).where(
-                    CampaignTarget.campaign_id == campaign.id, CampaignTarget.enabled.is_(True)
-                )
+                select(CampaignTarget).where(CampaignTarget.campaign_id == campaign.id)
             )
         ).scalars().all()
-        if not targets:
+        if not all_targets:
             campaign.last_error = "No groups configured"
+            campaign.next_run_at = None
+            return
+
+        # Finite campaign: once every group has reached the cap, complete it.
+        if campaign_complete(campaign.max_sends_per_target, [t.sent_count for t in all_targets]):
+            campaign.status = "completed"
+            campaign.completed_at = now
+            campaign.next_run_at = None
+            campaign.last_error = None
+            await activity.record(
+                "campaign_completed",
+                f"Campaign '{campaign.name}' completed after {campaign.max_sends_per_target} send(s) per group",
+                level="success",
+                account_id=campaign.account_id,
+                campaign_id=campaign.id,
+            )
+            return
+
+        targets = [t for t in all_targets if t.enabled]
+        if not targets:
+            campaign.last_error = "All groups finished"
             campaign.next_run_at = None
             return
 
@@ -143,7 +181,6 @@ class Scheduler:
             campaign.next_run_at = None
             return
 
-        now = _now()
         # Update next_run_at for visibility even when paused by hours/limits.
         upcoming = [t.next_run_at for t in targets if t.next_run_at]
         campaign.next_run_at = min(upcoming) if upcoming else None
@@ -186,6 +223,9 @@ class Scheduler:
         for target in ordered_targets:
             group = groups.get(target.group_id)
             if not group:
+                continue
+            if campaign.max_sends_per_target and target.sent_count >= campaign.max_sends_per_target:
+                target.enabled = False
                 continue
             if group.membership == "member":
                 any_member = True

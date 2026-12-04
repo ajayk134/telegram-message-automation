@@ -70,6 +70,8 @@ export default function Campaigns() {
   const [templatesOpen, setTemplatesOpen] = useState(false);
   const [detail, setDetail] = useState<Campaign | null>(null);
   const [toDelete, setToDelete] = useState<Campaign | null>(null);
+  const [selected, setSelected] = useState<Campaign[]>([]);
+  const [bulkToDelete, setBulkToDelete] = useState<Campaign[] | null>(null);
 
   const accounts = usePolling<Account[]>(() => api.get("/api/accounts"), 15000);
   const campaigns = usePolling<Campaign[]>(() => api.get("/api/campaigns"), 7000);
@@ -98,6 +100,34 @@ export default function Campaigns() {
     } catch (e) {
       notify("error", e instanceof Error ? e.message : "Batch action failed");
     }
+  };
+
+  const controlAll = async (verb: string) => {
+    try {
+      const res = await api.post<{ updated: number }>(`/api/campaigns/control/${verb}`);
+      notify("success", `${verb === "resume" ? "Resume" : verb[0].toUpperCase() + verb.slice(1)} all: ${res.updated} campaign(s)`);
+      refreshAll();
+    } catch (e) {
+      notify("error", e instanceof Error ? e.message : "Global control failed");
+    }
+  };
+
+  const bulkVerb = async (rows: Campaign[], verb: string) => {
+    try {
+      await Promise.all(rows.map((c) => api.post(`/api/campaigns/${c.id}/${verb}`).catch(() => null)));
+      notify("success", `${verb === "stop" ? "Stopped" : verb[0].toUpperCase() + verb.slice(1) + "d"} ${rows.length} campaign(s)`);
+      setSelected([]);
+      refreshAll();
+    } catch (e) {
+      notify("error", e instanceof Error ? e.message : "Bulk action failed");
+    }
+  };
+
+  const bulkDelete = async (rows: Campaign[]) => {
+    await Promise.all(rows.map((c) => api.del(`/api/campaigns/${c.id}`).catch(() => null)));
+    notify("success", `Deleted ${rows.length} campaign(s)`);
+    setSelected([]);
+    refreshAll();
   };
 
   const duplicate = async (c: Campaign) => {
@@ -196,6 +226,26 @@ export default function Campaigns() {
         icon={<Send className="h-5 w-5" />}
         actions={
           <>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="outline">
+                  <Pause className="h-4 w-4" /> Batch controls
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuLabel>Apply to every campaign</DropdownMenuLabel>
+                <DropdownMenuItem onSelect={() => controlAll("resume")}>
+                  <Play className="h-4 w-4" /> Resume all
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => controlAll("pause")}>
+                  <Pause className="h-4 w-4" /> Pause all
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem className="text-rose-600 focus:text-rose-600" onSelect={() => controlAll("stop")}>
+                  <Square className="h-4 w-4" /> Stop all
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
             <Button variant="outline" onClick={() => setTemplatesOpen(true)}><Bookmark className="h-4 w-4" /> Templates</Button>
             <Button variant="outline" onClick={() => setGlobalOpen(true)} disabled={!accounts.data?.length}><Sparkles className="h-4 w-4" /> Global</Button>
             <Button onClick={() => setEditor("new")} disabled={!accounts.data?.length}><Plus className="h-4 w-4" /> New campaign</Button>
@@ -289,7 +339,33 @@ export default function Campaigns() {
           ) : filtered.length === 0 ? (
             <EmptyState icon={<Search className="h-5 w-5" />} title="No campaigns match your filters" description="Adjust the search or status filter." />
           ) : view === "table" ? (
-            <DataTable columns={columns} data={filtered} searchPlaceholder="Search campaigns…" hideSearch pageSize={10} emptyTitle="No campaigns" />
+            <DataTable
+              columns={columns}
+              data={filtered}
+              searchPlaceholder="Search campaigns…"
+              hideSearch
+              pageSize={10}
+              getRowId={(c) => String(c.id)}
+              enableSelection
+              onSelectionChange={setSelected}
+              bulkActions={(rows) => (
+                <>
+                  <Button size="sm" variant="outline" onClick={() => bulkVerb(rows, "resume")}>
+                    <Play className="h-3.5 w-3.5" /> Resume
+                  </Button>
+                  <Button size="sm" variant="outline" onClick={() => bulkVerb(rows, "pause")}>
+                    <Pause className="h-3.5 w-3.5" /> Pause
+                  </Button>
+                  <Button size="sm" variant="outline" onClick={() => bulkVerb(rows, "stop")}>
+                    <Square className="h-3.5 w-3.5" /> Stop
+                  </Button>
+                  <Button size="sm" variant="destructive" onClick={() => setBulkToDelete(rows)}>
+                    Delete
+                  </Button>
+                </>
+              )}
+              emptyTitle="No campaigns"
+            />
           ) : view === "board" ? (
             <div className="grid gap-4 lg:grid-cols-4">
               {(["draft", "running", "paused", "stopped"] as const).map((status) => (
@@ -383,6 +459,14 @@ export default function Campaigns() {
         onConfirm={() => toDelete && remove(toDelete)}
         onCancel={() => setToDelete(null)}
       />
+      <ConfirmDialog
+        open={!!bulkToDelete}
+        title="Delete selected campaigns"
+        message={`Delete ${bulkToDelete?.length ?? 0} campaign(s)? Scheduled jobs will be cancelled.`}
+        confirmLabel="Delete all"
+        onConfirm={() => bulkToDelete && bulkDelete(bulkToDelete).then(() => setBulkToDelete(null))}
+        onCancel={() => setBulkToDelete(null)}
+      />
     </div>
   );
 }
@@ -432,6 +516,15 @@ function CampaignCard({
       </div>
 
       <p className="mt-2 text-[11px] text-muted-foreground">{c.min_interval_seconds}–{c.max_interval_seconds}s · {c.operating_hours_start}–{c.operating_hours_end} · {c.timezone}</p>
+      {(c.scheduled_start_at || c.max_sends_per_target > 0) && (
+        <div className="mt-1 flex flex-wrap items-center gap-1.5">
+          {c.scheduled_start_at && <Badge variant="info">Starts {fmtNextRun(c.scheduled_start_at)}</Badge>}
+          {c.max_sends_per_target > 0 && (
+            <Badge variant="muted">{c.sent_count}/{c.max_sends_per_target * c.group_count} of quota</Badge>
+          )}
+          {c.completed_at && <Badge variant="success">Completed</Badge>}
+        </div>
+      )}
       {c.last_error && (
         <p className="mt-1 truncate text-xs text-amber-600 dark:text-amber-400" title={c.last_error}>{error.label}: {c.last_error}</p>
       )}

@@ -150,7 +150,14 @@ class Campaign(Base):
     randomize_messages: Mapped[bool] = mapped_column(Boolean, default=True)
     randomize_order: Mapped[bool] = mapped_column(Boolean, default=False)
 
+    # Automation: optionally defer the first send until this instant, and cap the
+    # total number of sends per group (0 = unlimited). A finite campaign is marked
+    # completed once every target has reached the cap.
+    scheduled_start_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    max_sends_per_target: Mapped[int] = mapped_column(Integer, default=0)
+
     started_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     paused_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     stopped_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     last_run_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))

@@ -86,6 +86,18 @@ export default function Accounts() {
       notify("error", e instanceof Error ? e.message : "Delete failed");
     }
   };
+  const reconnectAll = async () => {
+    try {
+      const res = await api.post<{ attempted: number; connected: number }>("/api/accounts/reconnect-all");
+      notify(
+        res.attempted ? "success" : "info",
+        res.attempted ? `Reconnected ${res.connected}/${res.attempted} account(s)` : "No offline accounts to reconnect",
+      );
+      refresh();
+    } catch (e) {
+      notify("error", e instanceof Error ? e.message : "Reconnect failed");
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -93,7 +105,14 @@ export default function Accounts() {
         title="Telegram Accounts"
         description="Connect accounts, complete OTP verification and monitor session health."
         icon={<Users className="h-5 w-5" />}
-        actions={<Button onClick={() => setAddOpen(true)}><Plus className="h-4 w-4" /> Add account</Button>}
+        actions={
+          <>
+            <Button variant="outline" onClick={reconnectAll} disabled={!accounts.length}>
+              <RefreshCw className="h-4 w-4" /> Reconnect all
+            </Button>
+            <Button onClick={() => setAddOpen(true)}><Plus className="h-4 w-4" /> Add account</Button>
+          </>
+        }
       />
 
       {accounts.length > 0 && (

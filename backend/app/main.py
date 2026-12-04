@@ -15,7 +15,7 @@ from .config import settings
 from .db import SessionLocal, init_db
 from .logging_conf import configure_logging
 from .models import AdminUser
-from .routers import accounts, analytics, auth, campaigns, groups, logs, messages, settings as settings_router
+from .routers import accounts, analytics, auth, campaigns, deliveries, groups, logs, messages, settings as settings_router
 from .security import hash_password, verify_password
 from .services.scheduler import scheduler
 from .telegram.manager import manager
@@ -100,6 +100,7 @@ app.include_router(accounts.router)
 app.include_router(messages.router)
 app.include_router(groups.router)
 app.include_router(campaigns.router)
+app.include_router(deliveries.router)
 app.include_router(analytics.router)
 app.include_router(logs.router)
 app.include_router(settings_router.router)

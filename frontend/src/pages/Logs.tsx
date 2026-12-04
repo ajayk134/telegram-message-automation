@@ -105,8 +105,8 @@ export default function Logs() {
             <span className="ml-auto text-xs text-muted-foreground">{rows.length} of {logs.length} entries</span>
           </div>
 
-          <div className="overflow-hidden rounded-xl border border-border">
-            <div className="grid grid-cols-[170px_110px_190px_minmax(0,1fr)] gap-3 border-b border-border bg-muted/50 px-4 py-2.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+          <div className="overflow-x-auto rounded-xl border border-border">
+            <div className="grid min-w-[680px] grid-cols-[170px_110px_190px_minmax(0,1fr)] gap-3 border-b border-border bg-muted/50 px-4 py-2.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">
               {table.getHeaderGroups()[0].headers.map((header) => {
                 const sorted = header.column.getIsSorted();
                 return (
@@ -129,7 +129,7 @@ export default function Logs() {
               <EmptyState icon={<ScrollText className="h-5 w-5" />} title="No activity logs found" description="Try a different filter or run a campaign." />
             ) : (
               <div ref={parentRef} className="h-[560px] overflow-y-auto scrollbar-thin">
-                <div style={{ height: virtualizer.getTotalSize(), position: "relative" }}>
+                <div className="min-w-[680px]" style={{ height: virtualizer.getTotalSize(), position: "relative" }}>
                   {virtualizer.getVirtualItems().map((virtualRow) => {
                     const row = rows[virtualRow.index];
                     return (

@@ -41,6 +41,20 @@ async def init_db() -> None:
         # Global campaign batches (idempotent add for existing databases).
         await conn.execute(text("ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS batch_id VARCHAR(64)"))
         await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_campaigns_batch_id ON campaigns (batch_id)"))
+        # Automation fields: deferred start, finite sends, completion marker.
+        await conn.execute(
+            text("ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS scheduled_start_at TIMESTAMPTZ")
+        )
+        await conn.execute(
+            text("ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS max_sends_per_target INTEGER DEFAULT 0")
+        )
+        await conn.execute(
+            text("ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS completed_at TIMESTAMPTZ")
+        )
+        # Delivery monitoring: fast lookup of recent jobs by status/time.
+        await conn.execute(
+            text("CREATE INDEX IF NOT EXISTS ix_send_jobs_created_at ON send_jobs (created_at DESC)")
+        )
 
 
 _LEGACY_ACCOUNT_COLUMNS = (

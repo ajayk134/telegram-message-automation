@@ -115,33 +115,30 @@ async def timeseries(
 @router.get("/accounts", response_model=list[AccountAnalytics])
 async def per_account(db: AsyncSession = Depends(get_db), _=Depends(require_csrf)):
     accounts = (await db.execute(select(TelegramAccount).order_by(TelegramAccount.id))).scalars().all()
+    rows = (
+        await db.execute(
+            select(
+                SendJob.account_id,
+                func.count(SendJob.id).filter(SendJob.status == "sent").label("sent"),
+                func.count(SendJob.id).filter(SendJob.status == "failed").label("failed"),
+                func.count(SendJob.id)
+                .filter(SendJob.status.in_(["pending", "sending"]))
+                .label("pending"),
+            ).group_by(SendJob.account_id)
+        )
+    ).all()
+    stats = {r.account_id: r for r in rows}
     out = []
     for account in accounts:
-        sent = (
-            await db.execute(
-                select(func.count(SendJob.id)).where(SendJob.account_id == account.id, SendJob.status == "sent")
-            )
-        ).scalar_one()
-        failed = (
-            await db.execute(
-                select(func.count(SendJob.id)).where(SendJob.account_id == account.id, SendJob.status == "failed")
-            )
-        ).scalar_one()
-        pending = (
-            await db.execute(
-                select(func.count(SendJob.id)).where(
-                    SendJob.account_id == account.id, SendJob.status.in_(["pending", "sending"])
-                )
-            )
-        ).scalar_one()
+        row = stats.get(account.id)
         out.append(
             AccountAnalytics(
                 account_id=account.id,
                 name=account.name,
                 status=account.status,
-                sent=sent,
-                failed=failed,
-                pending=pending,
+                sent=row.sent if row else 0,
+                failed=row.failed if row else 0,
+                pending=row.pending if row else 0,
             )
         )
     return out
@@ -178,37 +175,38 @@ async def per_group(
 async def per_campaign(db: AsyncSession = Depends(get_db), _=Depends(require_csrf)):
     """Campaign comparison data for the analytics workspace."""
     campaigns = (await db.execute(select(Campaign).order_by(Campaign.id.desc()))).scalars().all()
+    rows = (
+        await db.execute(
+            select(
+                SendJob.campaign_id,
+                func.count(SendJob.id).filter(SendJob.status == "sent").label("sent"),
+                func.count(SendJob.id).filter(SendJob.status == "failed").label("failed"),
+                func.count(SendJob.id)
+                .filter(SendJob.status.in_(["pending", "sending"]))
+                .label("pending"),
+            ).group_by(SendJob.campaign_id)
+        )
+    ).all()
+    stats = {r.campaign_id: r for r in rows}
+    account_ids = {c.account_id for c in campaigns}
+    accounts = {
+        a.id: a.name
+        for a in (
+            await db.execute(select(TelegramAccount).where(TelegramAccount.id.in_(account_ids)))
+        ).scalars().all()
+    } if account_ids else {}
     out = []
     for campaign in campaigns:
-        sent = (
-            await db.execute(
-                select(func.count(SendJob.id)).where(
-                    SendJob.campaign_id == campaign.id, SendJob.status == "sent"
-                )
-            )
-        ).scalar_one()
-        failed = (
-            await db.execute(
-                select(func.count(SendJob.id)).where(
-                    SendJob.campaign_id == campaign.id, SendJob.status == "failed"
-                )
-            )
-        ).scalar_one()
-        pending = (
-            await db.execute(
-                select(func.count(SendJob.id)).where(
-                    SendJob.campaign_id == campaign.id,
-                    SendJob.status.in_(["pending", "sending"]),
-                )
-            )
-        ).scalar_one()
-        account = await db.get(TelegramAccount, campaign.account_id)
+        row = stats.get(campaign.id)
+        sent = row.sent if row else 0
+        failed = row.failed if row else 0
+        pending = row.pending if row else 0
         total = sent + failed
         out.append(
             {
                 "campaign_id": campaign.id,
                 "name": campaign.name,
-                "account_name": account.name if account else "—",
+                "account_name": accounts.get(campaign.account_id, "—"),
                 "status": campaign.status,
                 "sent": sent,
                 "failed": failed,

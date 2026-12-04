@@ -62,6 +62,8 @@ export interface Campaign {
   timezone: string;
   randomize_messages: boolean;
   randomize_order: boolean;
+  scheduled_start_at?: string | null;
+  max_sends_per_target: number;
   message_count: number;
   group_count: number;
   message_ids: number[];
@@ -71,6 +73,7 @@ export interface Campaign {
   sent_today: number;
   last_run_at?: string | null;
   next_run_at?: string | null;
+  completed_at?: string | null;
   last_error?: string | null;
   created_at: string;
 }
@@ -170,4 +173,33 @@ export interface CampaignComparison {
   success_rate: number;
   last_run_at?: string | null;
   next_run_at?: string | null;
+}
+
+export interface Delivery {
+  id: number;
+  campaign_id: number;
+  campaign_name: string;
+  account_id: number;
+  account_name: string;
+  group_id: number;
+  group_title?: string | null;
+  group_link: string;
+  message_preview: string;
+  status: string;
+  attempts: number;
+  error?: string | null;
+  scheduled_at: string;
+  sent_at?: string | null;
+  created_at: string;
+}
+
+export interface DeliveryStats {
+  sent: number;
+  failed: number;
+  pending: number;
+  sending: number;
+  total: number;
+  success_rate: number;
+  sent_last_hour: number;
+  failed_last_hour: number;
 }

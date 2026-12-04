@@ -11,6 +11,7 @@ const Accounts = lazy(() => import("./pages/Accounts"));
 const Campaigns = lazy(() => import("./pages/Campaigns"));
 const Groups = lazy(() => import("./pages/Groups"));
 const Analytics = lazy(() => import("./pages/Analytics"));
+const Deliveries = lazy(() => import("./pages/Deliveries"));
 const Logs = lazy(() => import("./pages/Logs"));
 const Settings = lazy(() => import("./pages/Settings"));
 
@@ -53,6 +54,7 @@ export default function App() {
             <Route path="/campaigns" element={<Campaigns />} />
             <Route path="/groups" element={<Groups />} />
             <Route path="/analytics" element={<Analytics />} />
+            <Route path="/deliveries" element={<Deliveries />} />
             <Route path="/logs" element={<Logs />} />
             <Route path="/settings" element={<Settings />} />
           </Route>

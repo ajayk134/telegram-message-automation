@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, List, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -35,6 +35,15 @@ class MeResponse(BaseModel):
 def _validate_time(value: str) -> str:
     if not TIME_RE.match(value or ""):
         raise ValueError("Time must be HH:MM (24h)")
+    return value
+
+
+def _ensure_aware(value: Optional[datetime]) -> Optional[datetime]:
+    """Attach UTC to naive datetimes so scheduler comparisons never mix tz."""
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
     return value
 
 
@@ -178,6 +187,8 @@ class BulkCampaignCreate(BaseModel):
     randomize_messages: bool = True
     randomize_order: bool = False
     auto_start: bool = False
+    scheduled_start_at: Optional[datetime] = None
+    max_sends_per_target: int = Field(default=0, ge=0, le=1_000_000)
 
     @field_validator("messages")
     @classmethod
@@ -202,6 +213,11 @@ class BulkCampaignCreate(BaseModel):
     @classmethod
     def _times(cls, v: str) -> str:
         return _validate_time(v)
+
+    @field_validator("scheduled_start_at")
+    @classmethod
+    def _sched(cls, v):
+        return _ensure_aware(v)
 
 
 class GroupUpdate(BaseModel):
@@ -240,11 +256,18 @@ class CampaignCreate(BaseModel):
     timezone: str = Field(default="UTC", max_length=64)
     randomize_messages: bool = True
     randomize_order: bool = False
+    scheduled_start_at: Optional[datetime] = None
+    max_sends_per_target: int = Field(default=0, ge=0, le=1_000_000)
 
     @field_validator("operating_hours_start", "operating_hours_end")
     @classmethod
     def _times(cls, v: str) -> str:
         return _validate_time(v)
+
+    @field_validator("scheduled_start_at")
+    @classmethod
+    def _sched(cls, v):
+        return _ensure_aware(v)
 
 
 class CampaignUpdate(BaseModel):
@@ -259,11 +282,18 @@ class CampaignUpdate(BaseModel):
     timezone: Optional[str] = Field(default=None, max_length=64)
     randomize_messages: Optional[bool] = None
     randomize_order: Optional[bool] = None
+    scheduled_start_at: Optional[datetime] = None
+    max_sends_per_target: Optional[int] = Field(default=None, ge=0, le=1_000_000)
 
     @field_validator("operating_hours_start", "operating_hours_end")
     @classmethod
     def _times(cls, v):
         return _validate_time(v) if v is not None else v
+
+    @field_validator("scheduled_start_at")
+    @classmethod
+    def _sched(cls, v):
+        return _ensure_aware(v)
 
 
 class CampaignTemplateCreate(BaseModel):
@@ -279,6 +309,7 @@ class CampaignTemplateCreate(BaseModel):
     timezone: str = Field(default="UTC", max_length=64)
     randomize_messages: bool = True
     randomize_order: bool = False
+    max_sends_per_target: int = Field(default=0, ge=0, le=1_000_000)
 
     @field_validator("messages")
     @classmethod
@@ -334,6 +365,8 @@ class CampaignOut(BaseModel):
     timezone: str
     randomize_messages: bool
     randomize_order: bool
+    scheduled_start_at: Optional[datetime] = None
+    max_sends_per_target: int = 0
     message_count: int
     group_count: int
     message_ids: List[int]
@@ -343,6 +376,7 @@ class CampaignOut(BaseModel):
     sent_today: int
     last_run_at: Optional[datetime] = None
     next_run_at: Optional[datetime] = None
+    completed_at: Optional[datetime] = None
     last_error: Optional[str] = None
     created_at: datetime
 
@@ -413,6 +447,35 @@ class LogOut(ORMModel):
     campaign_id: Optional[int] = None
     group_id: Optional[int] = None
     meta: Optional[dict[str, Any]] = None
+
+
+class DeliveryOut(BaseModel):
+    id: int
+    campaign_id: int
+    campaign_name: str
+    account_id: int
+    account_name: str
+    group_id: int
+    group_title: Optional[str] = None
+    group_link: str
+    message_preview: str
+    status: str
+    attempts: int
+    error: Optional[str] = None
+    scheduled_at: datetime
+    sent_at: Optional[datetime] = None
+    created_at: datetime
+
+
+class DeliveryStats(BaseModel):
+    sent: int
+    failed: int
+    pending: int
+    sending: int
+    total: int
+    success_rate: int
+    sent_last_hour: int
+    failed_last_hour: int
 
 
 class SettingsOut(BaseModel):

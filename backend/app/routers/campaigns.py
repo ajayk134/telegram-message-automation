@@ -45,6 +45,15 @@ def _tz(name: str) -> ZoneInfo:
         return ZoneInfo("UTC")
 
 
+def _day_start(tz_name: str) -> datetime:
+    return (
+        datetime.now(timezone.utc)
+        .astimezone(_tz(tz_name))
+        .replace(hour=0, minute=0, second=0, microsecond=0)
+        .astimezone(timezone.utc)
+    )
+
+
 async def _campaign(db: AsyncSession, campaign_id: int) -> Campaign:
     campaign = await db.get(Campaign, campaign_id)
     if not campaign:
@@ -62,12 +71,7 @@ async def _serialize(db: AsyncSession, campaign: Campaign) -> dict:
     targets = (
         await db.execute(select(CampaignTarget).where(CampaignTarget.campaign_id == campaign.id))
     ).scalars().all()
-    day_start = (
-        datetime.now(timezone.utc)
-        .astimezone(_tz(campaign.timezone))
-        .replace(hour=0, minute=0, second=0, microsecond=0)
-        .astimezone(timezone.utc)
-    )
+    day_start = _day_start(campaign.timezone)
     sent_today = (
         await db.execute(
             select(func.count(SendJob.id)).where(
@@ -92,6 +96,8 @@ async def _serialize(db: AsyncSession, campaign: Campaign) -> dict:
         "timezone": campaign.timezone,
         "randomize_messages": campaign.randomize_messages,
         "randomize_order": campaign.randomize_order,
+        "scheduled_start_at": campaign.scheduled_start_at,
+        "max_sends_per_target": campaign.max_sends_per_target,
         "message_count": len(message_ids),
         "group_count": len(targets),
         "message_ids": list(message_ids),
@@ -101,9 +107,98 @@ async def _serialize(db: AsyncSession, campaign: Campaign) -> dict:
         "sent_today": sent_today,
         "last_run_at": campaign.last_run_at,
         "next_run_at": campaign.next_run_at,
+        "completed_at": campaign.completed_at,
         "last_error": campaign.last_error,
         "created_at": campaign.created_at,
     }
+
+
+async def _serialize_many(db: AsyncSession, campaigns: list[Campaign]) -> list[dict]:
+    """Batched serialization for list views (avoids N+1 query fan-out)."""
+    if not campaigns:
+        return []
+    ids = [c.id for c in campaigns]
+    account_ids = {c.account_id for c in campaigns}
+    accounts = {
+        a.id: a.name
+        for a in (
+            await db.execute(select(TelegramAccount).where(TelegramAccount.id.in_(account_ids)))
+        ).scalars().all()
+    }
+    msg_rows = (
+        await db.execute(
+            select(CampaignMessage.campaign_id, CampaignMessage.message_id).where(
+                CampaignMessage.campaign_id.in_(ids)
+            )
+        )
+    ).all()
+    messages: dict[int, list[int]] = {}
+    for cid, mid in msg_rows:
+        messages.setdefault(cid, []).append(mid)
+    tgt_rows = (
+        await db.execute(
+            select(CampaignTarget.campaign_id, CampaignTarget.group_id).where(
+                CampaignTarget.campaign_id.in_(ids)
+            )
+        )
+    ).all()
+    targets: dict[int, list[int]] = {}
+    for cid, gid in tgt_rows:
+        targets.setdefault(cid, []).append(gid)
+
+    day_starts = {c.id: _day_start(c.timezone) for c in campaigns}
+    min_start = min(day_starts.values()) if day_starts else datetime.now(timezone.utc)
+    sent_rows = (
+        await db.execute(
+            select(SendJob.campaign_id, SendJob.sent_at).where(
+                SendJob.campaign_id.in_(ids),
+                SendJob.status == "sent",
+                SendJob.sent_at >= min_start,
+            )
+        )
+    ).all()
+    sent_today: dict[int, int] = {}
+    for cid, sent_at in sent_rows:
+        if sent_at and sent_at >= day_starts.get(cid, min_start):
+            sent_today[cid] = sent_today.get(cid, 0) + 1
+
+    out = []
+    for c in campaigns:
+        message_ids = messages.get(c.id, [])
+        group_ids = targets.get(c.id, [])
+        out.append(
+            {
+                "id": c.id,
+                "account_id": c.account_id,
+                "account_name": accounts.get(c.account_id, "—"),
+                "batch_id": c.batch_id,
+                "name": c.name,
+                "status": c.status,
+                "min_interval_seconds": c.min_interval_seconds,
+                "max_interval_seconds": c.max_interval_seconds,
+                "daily_limit": c.daily_limit,
+                "operating_hours_start": c.operating_hours_start,
+                "operating_hours_end": c.operating_hours_end,
+                "timezone": c.timezone,
+                "randomize_messages": c.randomize_messages,
+                "randomize_order": c.randomize_order,
+                "scheduled_start_at": c.scheduled_start_at,
+                "max_sends_per_target": c.max_sends_per_target,
+                "message_count": len(message_ids),
+                "group_count": len(group_ids),
+                "message_ids": message_ids,
+                "group_ids": group_ids,
+                "sent_count": c.sent_count,
+                "failed_count": c.failed_count,
+                "sent_today": sent_today.get(c.id, 0),
+                "last_run_at": c.last_run_at,
+                "next_run_at": c.next_run_at,
+                "completed_at": c.completed_at,
+                "last_error": c.last_error,
+                "created_at": c.created_at,
+            }
+        )
+    return out
 
 
 async def _validate_relations(db: AsyncSession, account_id: int, message_ids, group_ids) -> None:
@@ -213,7 +308,7 @@ async def list_campaigns(
     if account_id is not None:
         stmt = stmt.where(Campaign.account_id == account_id)
     campaigns = (await db.execute(stmt)).scalars().all()
-    return [await _serialize(db, c) for c in campaigns]
+    return await _serialize_many(db, list(campaigns))
 
 
 @router.post("", response_model=CampaignOut, status_code=201)
@@ -234,6 +329,8 @@ async def create_campaign(payload: CampaignCreate, db: AsyncSession = Depends(ge
         timezone=payload.timezone,
         randomize_messages=payload.randomize_messages,
         randomize_order=payload.randomize_order,
+        scheduled_start_at=payload.scheduled_start_at,
+        max_sends_per_target=payload.max_sends_per_target,
     )
     db.add(campaign)
     await db.flush()
@@ -282,6 +379,8 @@ async def _materialize_bulk(
             timezone=cfg.get("timezone", "UTC"),
             randomize_messages=bool(cfg.get("randomize_messages", True)),
             randomize_order=bool(cfg.get("randomize_order", False)),
+            scheduled_start_at=cfg.get("scheduled_start_at"),
+            max_sends_per_target=int(cfg.get("max_sends_per_target", 0) or 0),
             started_at=now if start else None,
         )
         db.add(campaign)
@@ -477,6 +576,48 @@ async def batch_action(
         meta={"batch_id": batch_id, "action": action},
     )
     return {"ok": True, "batch_id": batch_id, "updated": len(campaigns), "action": action}
+
+
+@router.post("/control/{action}")
+async def control_all(action: str, db: AsyncSession = Depends(get_db), _=Depends(require_csrf)):
+    """Emergency controls applied to every campaign (start/resume/pause/stop)."""
+    if action not in ("start", "resume", "pause", "stop"):
+        raise HTTPException(status_code=400, detail="Invalid action")
+    campaigns = (await db.execute(select(Campaign))).scalars().all()
+    now = datetime.now(timezone.utc)
+    updated = 0
+    for campaign in campaigns:
+        if action in ("start", "resume"):
+            if campaign.status == "completed":
+                continue
+            campaign.status = "running"
+            campaign.paused_at = None
+            if campaign.started_at is None:
+                campaign.started_at = now
+            targets = (
+                await db.execute(select(CampaignTarget).where(CampaignTarget.campaign_id == campaign.id))
+            ).scalars().all()
+            for target in targets:
+                if target.enabled and target.next_run_at is None:
+                    target.next_run_at = now
+        elif action == "pause":
+            if campaign.status != "running":
+                continue
+            campaign.status = "paused"
+            campaign.paused_at = now
+        else:  # stop
+            if campaign.status in ("stopped", "completed", "draft"):
+                continue
+            campaign.status = "stopped"
+            campaign.stopped_at = now
+        updated += 1
+    await db.commit()
+    await activity.record(
+        "campaign_control_all",
+        f"Global control: {action} applied to {updated} campaign(s)",
+        meta={"action": action, "updated": updated},
+    )
+    return {"ok": True, "action": action, "updated": updated}
 
 
 @router.get("/{campaign_id}", response_model=CampaignOut)
@@ -725,6 +866,7 @@ async def duplicate_campaign(campaign_id: int, db: AsyncSession = Depends(get_db
         timezone=source.timezone,
         randomize_messages=source.randomize_messages,
         randomize_order=source.randomize_order,
+        max_sends_per_target=source.max_sends_per_target,
     )
     db.add(copy)
     await db.flush()

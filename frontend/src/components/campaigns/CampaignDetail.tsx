@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import { Copy, Pencil, Play, RefreshCw, RotateCcw, Square, Trash2 } from "lucide-react";
 import { api } from "../../api";
-import { Badge, Button, Card, Separator } from "../ui/base";
+import { Badge, Button, Card, Progress, Separator } from "../ui/base";
 import { Sheet } from "../ui/overlay";
 import { EmptyState, MembershipBadge, Spinner, StatusBadge, Tabs, TabsContent, TabsList, TabsTrigger } from "../ui/nav";
-import type { Campaign, CampaignDetail } from "../../types";
+import type { Campaign, CampaignDetail, Delivery } from "../../types";
 import { categorizeError, fmtDate, fmtNextRun, fmtRelative } from "../../utils";
 
 export function CampaignDetailSheet({
@@ -23,6 +23,7 @@ export function CampaignDetailSheet({
   notify: (k: "success" | "error" | "info", t: string) => void;
 }) {
   const [data, setData] = useState<CampaignDetail | null>(null);
+  const [jobs, setJobs] = useState<Delivery[]>([]);
   const [busy, setBusy] = useState(false);
 
   const load = async () => {
@@ -33,10 +34,31 @@ export function CampaignDetailSheet({
     }
   };
 
+  const loadJobs = async () => {
+    try {
+      setJobs(await api.get<Delivery[]>(`/api/deliveries?campaign_id=${campaign.id}&limit=50`));
+    } catch {
+      /* non-fatal */
+    }
+  };
+
   useEffect(() => {
     load();
+    loadJobs();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [campaign.id]);
+
+  const retryJob = async (job: Delivery) => {
+    try {
+      await api.post(`/api/deliveries/${job.id}/retry`);
+      notify("success", "Delivery requeued");
+      loadJobs();
+      load();
+      onChanged();
+    } catch (e) {
+      notify("error", e instanceof Error ? e.message : "Retry failed");
+    }
+  };
 
   const act = async (verb: string) => {
     setBusy(true);
@@ -82,6 +104,8 @@ export function CampaignDetailSheet({
 
   const c = data?.campaign ?? campaign;
   const successRate = c.sent_count + c.failed_count > 0 ? Math.round((c.sent_count / (c.sent_count + c.failed_count)) * 100) : 100;
+  const quota = c.max_sends_per_target * c.group_count;
+  const quotaPct = quota > 0 ? Math.min(100, Math.round((c.sent_count / quota) * 100)) : 0;
 
   return (
     <Sheet open onOpenChange={(o) => !o && onClose()} title={c.name} description={`${c.account_name}${c.batch_id ? " · global batch" : ""}`} side="right">
@@ -119,6 +143,7 @@ export function CampaignDetailSheet({
               <TabsTrigger value="overview">Overview</TabsTrigger>
               <TabsTrigger value="messages">Messages ({data.messages.length})</TabsTrigger>
               <TabsTrigger value="groups">Groups ({data.targets.length})</TabsTrigger>
+              <TabsTrigger value="deliveries">Deliveries ({jobs.length})</TabsTrigger>
               <TabsTrigger value="activity">Activity</TabsTrigger>
             </TabsList>
 
@@ -141,9 +166,23 @@ export function CampaignDetailSheet({
                 <Row label="Interval" value={`${c.min_interval_seconds}–${c.max_interval_seconds}s`} />
                 <Row label="Operating hours" value={`${c.operating_hours_start}–${c.operating_hours_end} · ${c.timezone}`} />
                 <Row label="Randomize" value={`${c.randomize_messages ? "messages" : "—"}${c.randomize_order ? " · groups" : ""}`} />
+                {c.scheduled_start_at && <Row label="Scheduled start" value={fmtDate(c.scheduled_start_at)} />}
+                {c.max_sends_per_target > 0 && <Row label="Sends per group" value={`cap ${c.max_sends_per_target}`} />}
                 <Row label="Last run" value={c.last_run_at ? fmtDate(c.last_run_at) : "—"} />
                 <Row label="Next run" value={c.next_run_at ? fmtNextRun(c.next_run_at) : "—"} />
               </div>
+              {quota > 0 && (
+                <div>
+                  <div className="mb-1.5 flex items-center justify-between text-xs">
+                    <span className="text-muted-foreground">Campaign progress</span>
+                    <span className="font-medium">{c.sent_count} / {quota} ({quotaPct}%)</span>
+                  </div>
+                  <Progress value={quotaPct} />
+                  {c.completed_at && (
+                    <p className="mt-1.5 text-xs text-emerald-600 dark:text-emerald-400">Completed {fmtRelative(c.completed_at)}</p>
+                  )}
+                </div>
+              )}
               {c.last_error && (
                 <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-700 dark:text-amber-300">
                   <p className="font-medium">{categorizeError(c.last_error).label}</p>
@@ -179,6 +218,48 @@ export function CampaignDetailSheet({
                     );
                   })}
                 </div>
+              )}
+            </TabsContent>
+
+            <TabsContent value="deliveries" className="space-y-2">
+              {jobs.length === 0 ? (
+                <EmptyState title="No deliveries yet" description="Jobs appear here as soon as the campaign runs." />
+              ) : (
+                jobs.map((job) => {
+                  const cat = categorizeError(job.error);
+                  return (
+                    <div key={job.id} className="rounded-xl border border-border p-3 text-sm">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="truncate font-medium">{job.group_title || job.group_link}</p>
+                        <Badge
+                          variant={
+                            job.status === "sent"
+                              ? "success"
+                              : job.status === "failed"
+                                ? "destructive"
+                                : job.status === "pending" || job.status === "sending"
+                                  ? "info"
+                                  : "muted"
+                          }
+                        >
+                          {job.status}
+                        </Badge>
+                      </div>
+                      <div className="mt-1.5 flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+                        <span>{job.sent_at ? fmtRelative(job.sent_at) : fmtRelative(job.scheduled_at)}</span>
+                        {job.attempts > 0 && <span>attempt {job.attempts}</span>}
+                        {job.error && (
+                          <span className="text-rose-600 dark:text-rose-400">{cat.label}: {job.error}</span>
+                        )}
+                        {job.status === "failed" && (
+                          <Button size="sm" variant="ghost" className="ml-auto" onClick={() => retryJob(job)}>
+                            <RotateCcw className="h-3.5 w-3.5" /> Retry
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })
               )}
             </TabsContent>
 

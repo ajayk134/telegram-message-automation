@@ -152,3 +152,33 @@ async def disconnect_account(account_id: int, db: AsyncSession = Depends(get_db)
     await _get_account(db, account_id)
     await manager.disconnect_account(account_id)
     return {"ok": True}
+
+
+@router.post("/reconnect-all")
+async def reconnect_all(db: AsyncSession = Depends(get_db), _=Depends(require_csrf)):
+    """Attempt to restore every enabled account that is offline or errored."""
+    rows = (
+        await db.execute(
+            select(TelegramAccount).where(
+                TelegramAccount.enabled.is_(True),
+                TelegramAccount.status.in_(("disconnected", "error")),
+            )
+        )
+    ).scalars().all()
+    attempted = 0
+    connected = 0
+    failed: list[str] = []
+    for account in rows:
+        attempted += 1
+        ok, _message = await manager.connect_account(account.id)
+        if ok:
+            await manager.start_worker(account.id)
+            connected += 1
+        else:
+            failed.append(account.name)
+    await activity.record(
+        "accounts_reconnect_all",
+        f"Reconnect all: {connected}/{attempted} account(s) restored",
+        meta={"attempted": attempted, "connected": connected, "failed": failed},
+    )
+    return {"attempted": attempted, "connected": connected, "failed": failed}

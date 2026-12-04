@@ -18,12 +18,18 @@ backend and a React + Tailwind admin UI.
 - OTP + 2FA login flow; per-account Telethon `.session` files on persistent storage.
 - Campaigns: multiple messages, multiple groups, frequency, scheduling, operating
   hours, daily limits, random selection/order, start/pause/resume/stop.
+- Campaign automation: defer the first send to a scheduled date/time, cap sends
+  per group (finite campaigns auto-complete once every group reaches the cap),
+  plus global pause/resume/stop across all campaigns and bulk table actions.
 - Bulk operations: add many group links at once to one or many accounts, and
   create a global campaign for all/selected accounts (materialised per account).
-- Campaign workspace: filters, per-campaign detail (messages, groups, activity),
-  duplication, and batch-level start/pause/stop.
-- Campaign templates, draft autosave, failed-message retry, account health &
-  FloodWait warnings, CSV export, and a keyboard command palette.
+- Campaign workspace: filters, per-campaign detail (messages, groups, deliveries,
+  activity, quota progress), duplication, and batch-level start/pause/stop.
+- Deliveries monitor: live queue and delivery report per job, categorised errors
+  (rate limit / membership / auth / network), single and bulk retry with
+  duplicate-send protection, CSV export and 5s live refresh.
+- Campaign templates, draft autosave, account health & FloodWait warnings,
+  one-click reconnect-all, CSV export, and a keyboard command palette.
 - Group management: membership checks, authorized joining, private invite handling,
   and full FloodWait respect (never bypassed).
 - Duplicate-send prevention via a partial unique index on active jobs.
