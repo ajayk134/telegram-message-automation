@@ -194,9 +194,10 @@ function AuthDialog({ account, onClose, onDone }: { account: Account | null; onC
     if (!account) return;
     setBusy(true);
     try {
-      await api.post(`/api/accounts/${account.id}/${path}`, body);
+      const res = await api.post<{ ok?: boolean; message?: string }>(`/api/accounts/${account.id}/${path}`, body);
       onDone();
-      notify("success", "Step complete");
+      if (res && res.ok === false) notify("error", res.message || "Telegram rejected this step");
+      else notify("success", res?.message || "Step complete");
     } catch (e) {
       notify("error", e instanceof Error ? e.message : "Failed");
     } finally { setBusy(false); }

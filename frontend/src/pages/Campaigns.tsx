@@ -34,6 +34,7 @@ export default function Campaigns() {
   const [toDelete, setToDelete] = useState<Campaign[] | null>(null);
   const [selected, setSelected] = useState<Campaign[]>([]);
   const [busy, setBusy] = useState(false);
+  const [selKey, setSelKey] = useState(0);
   const { views, add } = useSavedViews("views:campaigns", [
     { id: "active", name: "Active", query: "", status: "running" },
     { id: "drafts", name: "Drafts", query: "", status: "draft" },
@@ -114,6 +115,7 @@ export default function Campaigns() {
       await Promise.all(selected.map((c) => api.post(`/api/campaigns/${c.id}/${verb}`).catch(() => null)));
       notify("success", `${verb[0].toUpperCase() + verb.slice(1)} · ${selected.length} campaign(s)`);
       setSelected([]);
+      setSelKey((k) => k + 1);
       campaigns.refresh();
     } finally {
       setBusy(false);
@@ -126,6 +128,7 @@ export default function Campaigns() {
       notify("success", `Deleted ${items.length} campaign(s)`);
       setToDelete(null);
       setSelected([]);
+      setSelKey((k) => k + 1);
       campaigns.refresh();
     } catch (e) {
       notify("error", e instanceof Error ? e.message : "Delete failed");
@@ -323,6 +326,7 @@ export default function Campaigns() {
           getRowId={(c) => String(c.id)}
           enableSelection
           onSelectionChange={setSelected}
+          resetSelectionKey={selKey}
           initialSorting={[{ id: "next_run_at", desc: false }]}
           bulkActions={() => (
             <>

@@ -34,6 +34,8 @@ export interface DataTableProps<TData> {
   className?: string;
   enableSelection?: boolean;
   onSelectionChange?: (rows: TData[]) => void;
+  /** Bump this to clear the current selection (e.g. after a bulk action). */
+  resetSelectionKey?: number;
   bulkActions?: (rows: TData[]) => React.ReactNode;
   dense?: boolean;
 }
@@ -55,6 +57,7 @@ export function DataTable<TData>({
   className,
   enableSelection = false,
   onSelectionChange,
+  resetSelectionKey = 0,
   bulkActions,
   dense = false,
 }: DataTableProps<TData>) {
@@ -107,6 +110,12 @@ export function DataTable<TData>({
     onSelectionChange?.(selectedRows);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rowSelection]);
+
+  // The parent asks for a clean slate after a bulk action; without this the
+  // stale selection kept the bulk bar visible and further actions were no-ops.
+  React.useEffect(() => {
+    setRowSelection({});
+  }, [resetSelectionKey]);
 
   const rows = table.getRowModel().rows;
   const total = table.getFilteredRowModel().rows.length;

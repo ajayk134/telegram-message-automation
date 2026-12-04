@@ -12,6 +12,16 @@ import { EmptyState, PageHeader, SectionLabel, Spinner, StatCard, StatusBadge } 
 import type { Account, Campaign, Group } from "../types";
 import { fmtNextRun, fmtRelative } from "../utils";
 
+function joinToast(res: { queued?: boolean; message?: string; run_after?: string }): string {
+  if (res.queued === false) return res.message || "Join already queued";
+  if (res.run_after) {
+    return new Date(res.run_after).getTime() > Date.now()
+      ? `Queued · joining in ${fmtRelative(res.run_after)}`
+      : "Queued · joining shortly";
+  }
+  return res.message || "Join queued";
+}
+
 function startOfWeek(d: Date) {
   const copy = new Date(d);
   copy.setHours(0, 0, 0, 0);
@@ -74,7 +84,7 @@ export default function Automation() {
     setJoining(g.id);
     try {
       const res = await api.post<{ message: string; run_after?: string }>(`/api/groups/${g.id}/join`);
-      notify("info", res.run_after ? `Queued · paced for ${fmtRelative(res.run_after)}` : res.message);
+      notify("info", joinToast(res));
       groups.refresh();
     } catch (e) {
       notify("error", e instanceof Error ? e.message : "Join failed");

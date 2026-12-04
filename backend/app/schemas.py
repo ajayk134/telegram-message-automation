@@ -155,11 +155,9 @@ class BulkGroupCreate(BaseModel):
     @field_validator("links")
     @classmethod
     def _links(cls, v: List[str]) -> List[str]:
-        cleaned = [x.strip() for x in v if (x or "").strip()]
-        for x in cleaned:
-            if not (x.startswith("@") or "t.me/" in x or x.startswith("+") or x.startswith("https://")):
-                raise ValueError(f"Invalid group link: {x}")
-        return cleaned
+        # Keep every non-empty entry; the endpoint reports unusable links as
+        # "skipped" so a single bad line never rejects the whole paste.
+        return [x.strip() for x in v if (x or "").strip()]
 
     @field_validator("link")
     @classmethod

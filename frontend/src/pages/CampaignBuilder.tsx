@@ -121,9 +121,18 @@ export default function CampaignBuilder() {
   };
 
   const addMessage = async () => {
-    if (!newMessage.trim() || !form.account_id) return;
+    const text = newMessage.trim();
+    if (!text || !form.account_id) return;
+    // Reuse an identical existing message instead of piling up library duplicates.
+    const existing = messages.find((m) => m.text === text);
+    if (existing) {
+      if (form.message_ids.includes(existing.id)) notify("info", "That message is already in the sequence");
+      else set({ message_ids: [...form.message_ids, existing.id] });
+      setNewMessage("");
+      return;
+    }
     try {
-      const created = await api.post<Message>(`/api/accounts/${form.account_id}/messages`, { text: newMessage });
+      const created = await api.post<Message>(`/api/accounts/${form.account_id}/messages`, { text });
       setMessages((m) => [...m, created]);
       set({ message_ids: [...form.message_ids, created.id] });
       setNewMessage("");
@@ -144,11 +153,18 @@ export default function CampaignBuilder() {
     try {
       const texts: string[] = Array.isArray(cfg.messages) ? cfg.messages : [];
       const links: string[] = Array.isArray(cfg.group_links) ? cfg.group_links : [];
+      // Consume each library message once so repeated texts map to distinct ids
+      // (mapping by text alone produced duplicate sequence entries).
+      const pool = [...messages];
       const ids: number[] = [];
       for (const text of texts) {
-        const found = messages.find((m) => m.text === text);
-        if (found) ids.push(found.id);
-        else if (form.account_id) ids.push((await api.post<Message>(`/api/accounts/${form.account_id}/messages`, { text })).id);
+        const idx = pool.findIndex((m) => m.text === text);
+        if (idx >= 0) {
+          ids.push(pool[idx].id);
+          pool.splice(idx, 1);
+        } else if (form.account_id) {
+          ids.push((await api.post<Message>(`/api/accounts/${form.account_id}/messages`, { text })).id);
+        }
       }
       const gids = links.map((l) => groups.find((g) => g.link === l)?.id).filter((x): x is number => !!x);
       set({

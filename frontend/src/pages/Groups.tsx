@@ -11,6 +11,16 @@ import { EmptyState, MembershipBadge, PageHeader, StatCard } from "../components
 import type { Account, Group } from "../types";
 import { downloadCsv, fmtRelative } from "../utils";
 
+function joinToast(res: { queued?: boolean; message?: string; run_after?: string }): string {
+  if (res.queued === false) return res.message || "Join already queued";
+  if (res.run_after) {
+    return new Date(res.run_after).getTime() > Date.now()
+      ? `Queued · joining in ${fmtRelative(res.run_after)}`
+      : "Queued · joining shortly";
+  }
+  return res.message || "Join queued";
+}
+
 export default function Groups() {
   const { notify } = useApp();
   const accounts = usePolling<Account[]>(() => api.get("/api/accounts"), 30000);
@@ -31,6 +41,7 @@ export default function Groups() {
   const [membershipFilter, setMembershipFilter] = useState("all");
   const [selected, setSelected] = useState<Group[]>([]);
   const [toDelete, setToDelete] = useState<Group[] | null>(null);
+  const [selKey, setSelKey] = useState(0);
 
   const accountName = (id: number) => accounts.data?.find((a) => a.id === id)?.name ?? "—";
   const rows = useMemo(() => {
@@ -52,12 +63,15 @@ export default function Groups() {
     const links = linksText.split("\n").map((l) => l.trim()).filter(Boolean);
     if (!links.length) return;
     try {
-      const res = await api.post<{ created: number; skipped: number }>("/api/groups/bulk", {
+      const res = await api.post<{ created: number; skipped: number; invalid?: string[] }>("/api/groups/bulk", {
         links,
         account_ids: accountId === "all" ? null : [accountId],
         join_authorized: authorized,
       });
-      notify("success", `${res.created} added${res.skipped ? `, ${res.skipped} already existed` : ""}`);
+      const parts = [`${res.created} added`];
+      if (res.skipped) parts.push(`${res.skipped} already existed`);
+      if (res.invalid?.length) parts.push(`${res.invalid.length} invalid`);
+      notify(res.invalid?.length ? "error" : "success", parts.join(" · "));
       setAddOpen(false);
       setLinksText("");
       groups.refresh();
@@ -78,7 +92,7 @@ export default function Groups() {
   const join = async (g: Group) => {
     try {
       const res = await api.post<{ message: string; run_after?: string }>(`/api/groups/${g.id}/join`);
-      notify("info", res.run_after ? `Queued · paced for ${fmtRelative(res.run_after)}` : res.message);
+      notify("info", joinToast(res));
       groups.refresh();
     } catch (e) {
       notify("error", e instanceof Error ? e.message : "Join failed");
@@ -100,6 +114,7 @@ export default function Groups() {
     await Promise.all(allowed.map((g) => api.post(`/api/groups/${g.id}/join`).catch(() => null)));
     notify("info", `Queued ${allowed.length} paced join(s)`);
     setSelected([]);
+    setSelKey((k) => k + 1);
     groups.refresh();
   };
 
@@ -107,6 +122,7 @@ export default function Groups() {
     await Promise.all(sel.map((g) => api.del(`/api/groups/${g.id}`).catch(() => null)));
     notify("success", `Removed ${sel.length} group(s)`);
     setSelected([]);
+    setSelKey((k) => k + 1);
     setToDelete(null);
     groups.refresh();
   };
@@ -182,6 +198,7 @@ export default function Groups() {
         getRowId={(g) => String(g.id)}
         enableSelection
         onSelectionChange={setSelected}
+        resetSelectionKey={selKey}
         bulkActions={(sel) => (
           <>
             <Button size="sm" variant="outline" onClick={() => bulkJoin(sel)}><LogIn className="h-3.5 w-3.5" /> Join</Button>

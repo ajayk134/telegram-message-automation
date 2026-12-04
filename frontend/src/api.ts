@@ -37,11 +37,12 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   }
   if (!res.ok) {
     const detail = data?.detail;
+    const clean = (value: unknown) => String(value ?? "").replace(/^value error,\s*/i, "").trim();
     const message =
       typeof detail === "string"
         ? detail
         : Array.isArray(detail)
-          ? detail.map((d: any) => d?.msg ?? String(d)).join(", ")
+          ? [...new Set(detail.map((d: any) => clean(d?.msg ?? d)).filter(Boolean))].join("; ")
           : res.statusText;
     throw new ApiError(res.status, message || "Request failed");
   }
