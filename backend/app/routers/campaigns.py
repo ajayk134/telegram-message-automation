@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 from .. import activity
 from ..db import get_db
 from ..models import (
+    ActivityLog,
     Campaign,
     CampaignMessage,
     CampaignTarget,
@@ -486,3 +487,102 @@ async def campaign_targets(campaign_id: int, db: AsyncSession = Depends(get_db),
             )
         )
     return out
+
+
+@router.get("/{campaign_id}/detail")
+async def campaign_detail(campaign_id: int, db: AsyncSession = Depends(get_db), _=Depends(require_csrf)):
+    """Aggregated view used by the campaign detail drawer."""
+    campaign = await _campaign(db, campaign_id)
+    data = await _serialize(db, campaign)
+
+    message_ids = (
+        await db.execute(
+            select(CampaignMessage.message_id).where(CampaignMessage.campaign_id == campaign.id)
+        )
+    ).scalars().all()
+    messages = []
+    if message_ids:
+        rows = (
+            await db.execute(select(Message).where(Message.id.in_(message_ids)).order_by(Message.id))
+        ).scalars().all()
+        messages = [{"id": m.id, "text": m.text, "enabled": m.enabled} for m in rows]
+
+    targets = await campaign_targets(campaign_id, db=db, _=None)  # type: ignore[arg-type]
+
+    logs = (
+        await db.execute(
+            select(ActivityLog)
+            .where(ActivityLog.campaign_id == campaign.id)
+            .order_by(ActivityLog.id.desc())
+            .limit(25)
+        )
+    ).scalars().all()
+
+    pending_jobs = (
+        await db.execute(
+            select(func.count(SendJob.id)).where(
+                SendJob.campaign_id == campaign.id,
+                SendJob.status.in_(["pending", "sending"]),
+            )
+        )
+    ).scalar_one()
+
+    return {
+        "campaign": data,
+        "messages": messages,
+        "targets": [t.model_dump() for t in targets],
+        "logs": [
+            {
+                "id": lg.id,
+                "created_at": lg.created_at,
+                "level": lg.level,
+                "event": lg.event,
+                "message": lg.message,
+            }
+            for lg in logs
+        ],
+        "pending_jobs": pending_jobs,
+    }
+
+
+@router.post("/{campaign_id}/duplicate", response_model=CampaignOut)
+async def duplicate_campaign(campaign_id: int, db: AsyncSession = Depends(get_db), _=Depends(require_csrf)):
+    source = await _campaign(db, campaign_id)
+    message_ids = (
+        await db.execute(
+            select(CampaignMessage.message_id).where(CampaignMessage.campaign_id == source.id)
+        )
+    ).scalars().all()
+    group_ids = (
+        await db.execute(
+            select(CampaignTarget.group_id).where(CampaignTarget.campaign_id == source.id)
+        )
+    ).scalars().all()
+    copy = Campaign(
+        account_id=source.account_id,
+        name=f"{source.name} (copy)"[:160],
+        status="draft",
+        min_interval_seconds=source.min_interval_seconds,
+        max_interval_seconds=source.max_interval_seconds,
+        daily_limit=source.daily_limit,
+        operating_hours_start=source.operating_hours_start,
+        operating_hours_end=source.operating_hours_end,
+        timezone=source.timezone,
+        randomize_messages=source.randomize_messages,
+        randomize_order=source.randomize_order,
+    )
+    db.add(copy)
+    await db.flush()
+    for message_id in message_ids:
+        db.add(CampaignMessage(campaign_id=copy.id, message_id=message_id))
+    for group_id in group_ids:
+        db.add(CampaignTarget(campaign_id=copy.id, group_id=group_id))
+    await db.commit()
+    await db.refresh(copy)
+    await activity.record(
+        "campaign_duplicated",
+        f"Campaign '{source.name}' duplicated",
+        account_id=source.account_id,
+        campaign_id=copy.id,
+    )
+    return await _serialize(db, copy)

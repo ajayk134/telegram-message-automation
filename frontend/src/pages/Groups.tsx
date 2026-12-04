@@ -171,41 +171,62 @@ function AddGroupModal({
   onSaved: () => void;
   notify: (k: "success" | "error" | "info", t: string) => void;
 }) {
-  const [link, setLink] = useState("");
+  const [linksText, setLinksText] = useState("");
   const [authorized, setAuthorized] = useState(false);
   const [busy, setBusy] = useState(false);
+
+  const links = linksText.split("\n").map((l) => l.trim()).filter(Boolean);
 
   const save = async () => {
     setBusy(true);
     try {
-      await api.post(`/api/accounts/${accountId}/groups`, { link, join_authorized: authorized });
-      notify("success", "Group added and membership check queued");
+      const res = await api.post<{ created: number; skipped: number; invalid: string[] }>(
+        "/api/groups/bulk",
+        { links, account_ids: [accountId], join_authorized: authorized },
+      );
+      notify(
+        "success",
+        `Added ${res.created} group(s)${res.skipped ? `, ${res.skipped} already existed` : ""}`,
+      );
+      if (res.invalid?.length) notify("info", `Skipped invalid links: ${res.invalid.length}`);
       onSaved();
-      setLink("");
+      setLinksText("");
       setAuthorized(false);
     } catch (e) {
-      notify("error", e instanceof Error ? e.message : "Could not add group");
+      notify("error", e instanceof Error ? e.message : "Could not add groups");
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <Modal open={open} onClose={onClose} title="Add group">
-      <Field label="Group link" hint="Examples: @username, https://t.me/name, or a private https://t.me/+invite link">
-        <input className="input" value={link} onChange={(e) => setLink(e.target.value)} autoFocus />
+    <Modal open={open} onClose={onClose} title="Add groups to this account" wide>
+      <Field
+        label="Group links"
+        hint="One per line: @username, https://t.me/name, or private https://t.me/+invite links"
+      >
+        <textarea
+          className="input min-h-[120px] font-mono text-xs"
+          value={linksText}
+          onChange={(e) => setLinksText(e.target.value)}
+          placeholder={"@group_one\nhttps://t.me/group_two\nhttps://t.me/+AbCdEf123456"}
+          autoFocus
+        />
       </Field>
+      <p className="mt-1 text-xs text-slate-400">{links.length} link(s) detected</p>
       <div className="mt-4">
         <Toggle
           checked={authorized}
           onChange={setAuthorized}
-          label="I authorise this account to join this group"
+          label="I authorise this account to join these groups where permitted"
         />
-        <p className="mt-1 text-xs text-slate-400">Required before the account can send a join request. Never joins automatically.</p>
+        <p className="mt-1 text-xs text-slate-400">Required before the account can send join requests. Never joins automatically.</p>
       </div>
       <div className="mt-6 flex justify-end gap-2">
         <Button variant="ghost" onClick={onClose}>Cancel</Button>
-        <Button onClick={save} loading={busy} disabled={link.length < 3}>Add group</Button>
+        <Button onClick={save} loading={busy} disabled={links.length === 0}>
+          Add {links.length || ""} group(s)
+        </Button>
       </div>
     </Modal>
   );
@@ -224,11 +245,13 @@ function BulkAddGroupModal({
   onSaved: () => void;
   notify: (k: "success" | "error" | "info", t: string) => void;
 }) {
-  const [link, setLink] = useState("");
+  const [linksText, setLinksText] = useState("");
   const [allAccounts, setAllAccounts] = useState(true);
   const [selected, setSelected] = useState<number[]>([]);
   const [authorized, setAuthorized] = useState(false);
   const [busy, setBusy] = useState(false);
+
+  const links = linksText.split("\n").map((l) => l.trim()).filter(Boolean);
 
   const toggle = (id: number) =>
     setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
@@ -236,16 +259,17 @@ function BulkAddGroupModal({
   const save = async () => {
     setBusy(true);
     try {
-      const res = await api.post<{ created: number; skipped: number; accounts: number }>(
+      const res = await api.post<{ created: number; skipped: number; accounts: number; invalid: string[] }>(
         "/api/groups/bulk",
-        { link, account_ids: allAccounts ? null : selected, join_authorized: authorized },
+        { links, account_ids: allAccounts ? null : selected, join_authorized: authorized },
       );
       notify(
         "success",
-        `Added to ${res.created} account(s)${res.skipped ? `, ${res.skipped} already had it` : ""}`,
+        `Added ${res.created} group(s) across ${res.accounts} account(s)${res.skipped ? `, ${res.skipped} already existed` : ""}`,
       );
+      if (res.invalid?.length) notify("info", `Skipped invalid links: ${res.invalid.length}`);
       onSaved();
-      setLink("");
+      setLinksText("");
       setSelected([]);
       setAuthorized(false);
     } catch (e) {
@@ -256,10 +280,20 @@ function BulkAddGroupModal({
   };
 
   return (
-    <Modal open={open} onClose={onClose} title="Add group to accounts" wide>
-      <Field label="Group link" hint="Examples: @username, https://t.me/name, or a private https://t.me/+invite link">
-        <input className="input" value={link} onChange={(e) => setLink(e.target.value)} autoFocus />
+    <Modal open={open} onClose={onClose} title="Add groups to accounts" wide>
+      <Field
+        label="Group links"
+        hint="One per line: @username, https://t.me/name, or private https://t.me/+invite links"
+      >
+        <textarea
+          className="input min-h-[120px] font-mono text-xs"
+          value={linksText}
+          onChange={(e) => setLinksText(e.target.value)}
+          placeholder={"@group_one\nhttps://t.me/group_two\nhttps://t.me/+AbCdEf123456"}
+          autoFocus
+        />
       </Field>
+      <p className="mt-1 text-xs text-slate-400">{links.length} link(s) detected</p>
 
       <div className="mt-4">
         <p className="label">Accounts</p>
@@ -300,7 +334,7 @@ function BulkAddGroupModal({
         <Button
           onClick={save}
           loading={busy}
-          disabled={link.length < 3 || (!allAccounts && selected.length === 0)}
+          disabled={links.length === 0 || (!allAccounts && selected.length === 0)}
         >
           Add to accounts
         </Button>

@@ -73,11 +73,28 @@ async def create_group(
 async def bulk_create_groups(
     payload: BulkGroupCreate, db: AsyncSession = Depends(get_db), _=Depends(require_csrf)
 ):
-    """Add one group link to all accounts, or to a selected subset."""
-    parsed = parse_link(payload.link)
-    if parsed.kind == "invalid":
-        raise HTTPException(status_code=400, detail="Unrecognised group link")
-    normalized = display_link(parsed, payload.link.strip())
+    """Add one or more group links to all accounts, or to a selected subset."""
+    raw_links = list(payload.links)
+    if payload.link:
+        raw_links.append(payload.link)
+    if not raw_links:
+        raise HTTPException(status_code=400, detail="Provide at least one group link")
+
+    normalized_links: list[tuple[str, object]] = []
+    invalid: list[str] = []
+    seen: set[str] = set()
+    for raw in raw_links:
+        parsed = parse_link(raw)
+        if parsed.kind == "invalid":
+            invalid.append(raw)
+            continue
+        normalized = display_link(parsed, raw.strip())
+        if normalized in seen:
+            continue
+        seen.add(normalized)
+        normalized_links.append((normalized, parsed))
+    if not normalized_links:
+        raise HTTPException(status_code=400, detail="No valid group links provided")
 
     stmt = select(TelegramAccount)
     if payload.account_ids:
@@ -90,39 +107,59 @@ async def bulk_create_groups(
     skipped = 0
     details = []
     for account in accounts:
-        existing = (
-            await db.execute(
-                select(GroupTarget).where(
-                    GroupTarget.account_id == account.id, GroupTarget.link == normalized
+        for normalized, parsed in normalized_links:
+            existing = (
+                await db.execute(
+                    select(GroupTarget).where(
+                        GroupTarget.account_id == account.id, GroupTarget.link == normalized
+                    )
                 )
+            ).scalar_one_or_none()
+            if existing:
+                skipped += 1
+                details.append(
+                    {
+                        "account_id": account.id,
+                        "account": account.name,
+                        "link": normalized,
+                        "group_id": existing.id,
+                        "status": "exists",
+                    }
+                )
+                continue
+            group = GroupTarget(
+                account_id=account.id,
+                link=normalized,
+                join_authorized=payload.join_authorized,
+                kind="invite" if parsed.kind == "invite" else "unknown",
             )
-        ).scalar_one_or_none()
-        if existing:
-            skipped += 1
+            db.add(group)
+            await db.flush()
+            db.add(PendingOperation(account_id=account.id, group_id=group.id, op_type="check_membership"))
+            created += 1
             details.append(
-                {"account_id": account.id, "account": account.name, "group_id": existing.id, "status": "exists"}
+                {
+                    "account_id": account.id,
+                    "account": account.name,
+                    "link": normalized,
+                    "group_id": group.id,
+                    "status": "added",
+                }
             )
-            continue
-        group = GroupTarget(
-            account_id=account.id,
-            link=normalized,
-            join_authorized=payload.join_authorized,
-            kind="invite" if parsed.kind == "invite" else "unknown",
-        )
-        db.add(group)
-        await db.flush()
-        db.add(PendingOperation(account_id=account.id, group_id=group.id, op_type="check_membership"))
-        created += 1
-        details.append(
-            {"account_id": account.id, "account": account.name, "group_id": group.id, "status": "added"}
-        )
     await db.commit()
     await activity.record(
         "groups_bulk_added",
-        f"Group {normalized} added to {created} account(s)",
-        meta={"created": created, "skipped": skipped},
+        f"{len(normalized_links)} group link(s) added to {len(accounts)} account(s)",
+        meta={"created": created, "skipped": skipped, "links": len(normalized_links)},
     )
-    return {"created": created, "skipped": skipped, "accounts": len(accounts), "details": details}
+    return {
+        "created": created,
+        "skipped": skipped,
+        "accounts": len(accounts),
+        "links": len(normalized_links),
+        "invalid": invalid,
+        "details": details,
+    }
 
 
 @router.patch("/groups/{group_id}", response_model=GroupOut)

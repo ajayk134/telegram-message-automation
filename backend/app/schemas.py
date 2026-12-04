@@ -135,18 +135,29 @@ class GroupCreate(BaseModel):
 
 
 class BulkGroupCreate(BaseModel):
-    """Add one group link to all accounts, or to a selected subset."""
+    """Add one or more group links to all accounts, or to a selected subset."""
 
-    link: str = Field(min_length=3, max_length=512)
+    link: Optional[str] = Field(default=None, max_length=512)
+    links: List[str] = Field(default_factory=list)
     account_ids: Optional[List[int]] = None
     join_authorized: bool = False
 
+    @field_validator("links")
+    @classmethod
+    def _links(cls, v: List[str]) -> List[str]:
+        cleaned = [x.strip() for x in v if (x or "").strip()]
+        for x in cleaned:
+            if not (x.startswith("@") or "t.me/" in x or x.startswith("+") or x.startswith("https://")):
+                raise ValueError(f"Invalid group link: {x}")
+        return cleaned
+
     @field_validator("link")
     @classmethod
-    def _link(cls, v: str) -> str:
-        v = (v or "").strip()
-        if not (v.startswith("@") or "t.me/" in v or v.startswith("+") or v.startswith("https://")):
-            raise ValueError("Provide a public link, @username, or private invite link")
+    def _link(cls, v):
+        if v is not None:
+            v = v.strip()
+            if not (v.startswith("@") or "t.me/" in v or v.startswith("+") or v.startswith("https://")):
+                raise ValueError("Provide a public link, @username, or private invite link")
         return v
 
 
