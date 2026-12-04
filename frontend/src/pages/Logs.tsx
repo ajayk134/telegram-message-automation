@@ -1,192 +1,109 @@
-import { useMemo, useRef, useState } from "react";
-import {
-  flexRender,
-  getCoreRowModel,
-  getFilteredRowModel,
-  getSortedRowModel,
-  useReactTable,
-  type ColumnDef,
-  type SortingState,
-} from "@tanstack/react-table";
-import { useVirtualizer } from "@tanstack/react-virtual";
-import { ArrowDown, ArrowUp, Download, ScrollText, Search } from "lucide-react";
+import { useMemo, useState } from "react";
+import { Download, RefreshCw, ScrollText, Search } from "lucide-react";
 import { api } from "../api";
-import { Badge, Button, Card, CardContent, Input, Select } from "../components/ui/base";
-import { Sheet } from "../components/ui/overlay";
-import { EmptyState, PageHeader, Spinner } from "../components/ui/nav";
 import { usePolling } from "../lib/hooks";
-import type { LogEntry } from "../types";
+import { Badge, Button, Card, CardContent, Input, Select } from "../components/ui/base";
+import { EmptyState, PageHeader, Spinner } from "../components/ui/nav";
+import type { Account, LogEntry } from "../types";
 import { downloadCsv, fmtDate, fmtRelative } from "../utils";
 
-const LEVEL_VARIANT: Record<string, "success" | "warning" | "destructive" | "info" | "muted"> = {
-  success: "success",
-  warning: "warning",
-  error: "destructive",
-  info: "info",
+const LEVEL_STYLE: Record<string, string> = {
+  error: "bg-destructive",
+  warning: "bg-warning",
+  success: "bg-success",
+  info: "bg-info",
+};
+const LEVEL_BADGE: Record<string, "destructive" | "warning" | "success" | "info" | "muted"> = {
+  error: "destructive", warning: "warning", success: "success", info: "info",
 };
 
 export default function Logs() {
-  const [level, setLevel] = useState("");
-  const [selected, setSelected] = useState<LogEntry | null>(null);
-  const [sorting, setSorting] = useState<SortingState>([{ id: "created_at", desc: true }]);
-  const [search, setSearch] = useState("");
-  const parentRef = useRef<HTMLDivElement>(null);
+  const [level, setLevel] = useState("all");
+  const [accountId, setAccountId] = useState("all");
+  const [q, setQ] = useState("");
+  const accounts = usePolling<Account[]>(() => api.get("/api/accounts"), 60000);
+  const params = useMemo(() => {
+    const p = new URLSearchParams({ limit: "250" });
+    if (level !== "all") p.set("level", level);
+    if (accountId !== "all") p.set("account_id", accountId);
+    if (q.trim()) p.set("q", q.trim());
+    return p.toString();
+  }, [level, accountId, q]);
+  const logs = usePolling<LogEntry[]>(() => api.get(`/api/logs?${params}`), 6000, [params]);
 
-  const { data, loading } = usePolling<LogEntry[]>(
-    () => api.get(`/api/logs?limit=500${level ? `&level=${level}` : ""}`),
-    8000,
-    [level],
-  );
-
-  const logs = useMemo(() => data ?? [], [data]);
-
-  const columns = useMemo<ColumnDef<LogEntry, any>[]>(
-    () => [
-      { accessorKey: "created_at", header: "Time", cell: ({ row }) => <span className="text-muted-foreground">{fmtDate(row.original.created_at)}</span> },
-      { accessorKey: "level", header: "Level", cell: ({ row }) => <Badge variant={LEVEL_VARIANT[row.original.level] ?? "muted"}>{row.original.level}</Badge> },
-      { accessorKey: "event", header: "Event", cell: ({ row }) => <span className="font-mono text-xs text-muted-foreground">{row.original.event}</span> },
-      { accessorKey: "message", header: "Message", cell: ({ row }) => <span className="line-clamp-1">{row.original.message}</span> },
-    ],
-    [],
-  );
-
-  const table = useReactTable({
-    data: logs,
-    columns,
-    state: { sorting, globalFilter: search },
-    onSortingChange: setSorting,
-    onGlobalFilterChange: setSearch,
-    getCoreRowModel: getCoreRowModel(),
-    getSortedRowModel: getSortedRowModel(),
-    getFilteredRowModel: getFilteredRowModel(),
-    globalFilterFn: (row, _id, value) =>
-      JSON.stringify(row.original).toLowerCase().includes(String(value).toLowerCase()),
-  });
-
-  const rows = table.getRowModel().rows;
-  const virtualizer = useVirtualizer({
-    count: rows.length,
-    getScrollElement: () => parentRef.current,
-    estimateSize: () => 56,
-    overscan: 12,
-  });
+  const rows = logs.data ?? [];
+  const grouped = useMemo(() => {
+    const map = new Map<string, LogEntry[]>();
+    for (const l of rows) {
+      const key = new Date(l.created_at).toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" });
+      map.set(key, [...(map.get(key) ?? []), l]);
+    }
+    return Array.from(map.entries());
+  }, [rows]);
 
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Activity Logs"
-        description="Delivery events, errors and system activity. Secrets are never logged."
+        eyebrow="Event history"
+        title="Activity"
+        description="A chronological record of deliveries, joins, account changes and scheduler events."
         icon={<ScrollText className="h-5 w-5" />}
-        actions={
-          <Button
-            variant="outline"
-            onClick={() => downloadCsv("activity-logs.csv", logs as unknown as Record<string, unknown>[])}
-            disabled={!logs.length}
-          >
-            <Download className="h-4 w-4" /> Export
-          </Button>
-        }
+        actions={<>
+          <Button variant="outline" onClick={() => logs.refresh()}><RefreshCw className="h-4 w-4" /> Refresh</Button>
+          <Button variant="outline" onClick={() => downloadCsv("activity.csv", rows as unknown as Record<string, unknown>[])} disabled={!rows.length}><Download className="h-4 w-4" /> Export</Button>
+        </>}
       />
 
-      <Card>
-        <CardContent className="space-y-3 pt-5">
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative min-w-[220px] flex-1 sm:max-w-xs">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-              <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search logs…" className="pl-9" />
-            </div>
-            <Select value={level} onChange={(e) => setLevel(e.target.value)} className="w-40">
-              <option value="">All levels</option>
-              <option value="success">Success</option>
-              <option value="info">Info</option>
-              <option value="warning">Warning</option>
-              <option value="error">Error</option>
-            </Select>
-            <span className="ml-auto text-xs text-muted-foreground">{rows.length} of {logs.length} entries</span>
-          </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative min-w-[220px] flex-1 sm:max-w-sm">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search events and messages…" className="pl-9" />
+        </div>
+        <Select value={level} onChange={(e) => setLevel(e.target.value)} className="w-36">
+          <option value="all">All levels</option>
+          <option value="info">Info</option>
+          <option value="success">Success</option>
+          <option value="warning">Warning</option>
+          <option value="error">Error</option>
+        </Select>
+        <Select value={accountId} onChange={(e) => setAccountId(e.target.value)} className="w-44">
+          <option value="all">All accounts</option>
+          {(accounts.data ?? []).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+        </Select>
+        <span className="ml-auto text-[11px] text-muted-foreground">{rows.length} events</span>
+      </div>
 
-          <div className="overflow-x-auto rounded-xl border border-border">
-            <div className="grid min-w-[680px] grid-cols-[170px_110px_190px_minmax(0,1fr)] gap-3 border-b border-border bg-muted/50 px-4 py-2.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-              {table.getHeaderGroups()[0].headers.map((header) => {
-                const sorted = header.column.getIsSorted();
-                return (
-                  <button
-                    key={header.id}
-                    onClick={header.column.getToggleSortingHandler()}
-                    className="flex items-center gap-1 text-left hover:text-foreground"
-                  >
-                    {flexRender(header.column.columnDef.header, header.getContext())}
-                    {sorted === "asc" ? <ArrowUp className="h-3 w-3" /> : null}
-                    {sorted === "desc" ? <ArrowDown className="h-3 w-3" /> : null}
-                  </button>
-                );
-              })}
-            </div>
-
-            {loading && logs.length === 0 ? (
-              <div className="flex h-40 items-center justify-center text-primary"><Spinner className="h-6 w-6" /></div>
-            ) : rows.length === 0 ? (
-              <EmptyState icon={<ScrollText className="h-5 w-5" />} title="No activity logs found" description="Try a different filter or run a campaign." />
-            ) : (
-              <div ref={parentRef} className="h-[560px] overflow-y-auto scrollbar-thin">
-                <div className="min-w-[680px]" style={{ height: virtualizer.getTotalSize(), position: "relative" }}>
-                  {virtualizer.getVirtualItems().map((virtualRow) => {
-                    const row = rows[virtualRow.index];
-                    return (
-                      <div
-                        key={row.id}
-                        role="row"
-                        onClick={() => setSelected(row.original)}
-                        className="absolute left-0 top-0 grid w-full cursor-pointer grid-cols-[170px_110px_190px_minmax(0,1fr)] items-center gap-3 border-b border-border px-4 text-sm transition-colors hover:bg-muted/40"
-                        style={{ height: virtualRow.size, transform: `translateY(${virtualRow.start}px)` }}
-                      >
-                        {row.getVisibleCells().map((cell) => (
-                          <div key={cell.id} className="min-w-0">
-                            {flexRender(cell.column.columnDef.cell, cell.getContext())}
+      {logs.loading && !logs.data ? (
+        <div className="flex h-56 items-center justify-center text-primary"><Spinner className="h-6 w-6" /></div>
+      ) : rows.length === 0 ? (
+        <EmptyState icon={<ScrollText className="h-5 w-5" />} title="No activity found" description="Try a different filter or run a campaign." />
+      ) : (
+        <div className="space-y-6">
+          {grouped.map(([day, entries]) => (
+            <div key={day}>
+              <p className="mono mb-2 text-[10px] font-medium uppercase tracking-[0.16em] text-muted-foreground">{day}</p>
+              <Card>
+                <CardContent className="p-0">
+                  <div className="divide-y divide-border/70">
+                    {entries.map((l) => (
+                      <div key={l.id} className="flex items-start gap-3 px-4 py-3 transition-colors hover:bg-muted/40">
+                        <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${LEVEL_STYLE[l.level] ?? "bg-muted-foreground"}`} />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Badge variant={LEVEL_BADGE[l.level] ?? "muted"} className="mono text-[10px]">{l.event.replace(/_/g, " ")}</Badge>
+                            <span className="text-[11px] text-muted-foreground" title={fmtDate(l.created_at)}>{fmtRelative(l.created_at)}</span>
                           </div>
-                        ))}
+                          <p className="mt-1 text-[13px] leading-relaxed text-foreground">{l.message}</p>
+                        </div>
                       </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-          </div>
-          <p className="text-xs text-muted-foreground">Showing the latest 500 entries · virtualized for performance</p>
-        </CardContent>
-      </Card>
-
-      <Sheet
-        open={!!selected}
-        onOpenChange={(o) => !o && setSelected(null)}
-        title="Log detail"
-        description={selected ? fmtRelative(selected.created_at) : undefined}
-      >
-        {selected && (
-          <div className="space-y-4 text-sm">
-            <div className="flex items-center gap-2">
-              <Badge variant={LEVEL_VARIANT[selected.level] ?? "muted"}>{selected.level}</Badge>
-              <span className="font-mono text-xs text-muted-foreground">{selected.event}</span>
+                    ))}
+                  </div>
+                </CardContent>
+              </Card>
             </div>
-            <div>
-              <p className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">Message</p>
-              <p className="rounded-lg border border-border bg-muted/40 p-3">{selected.message}</p>
-            </div>
-            <div className="grid grid-cols-2 gap-3 text-xs">
-              <div><p className="text-muted-foreground">Time</p><p className="font-medium">{fmtDate(selected.created_at)}</p></div>
-              <div><p className="text-muted-foreground">Account</p><p className="font-medium">{selected.account_id ?? "—"}</p></div>
-              <div><p className="text-muted-foreground">Campaign</p><p className="font-medium">{selected.campaign_id ?? "—"}</p></div>
-              <div><p className="text-muted-foreground">Group</p><p className="font-medium">{selected.group_id ?? "—"}</p></div>
-            </div>
-            {selected.meta && Object.keys(selected.meta).length > 0 && (
-              <div>
-                <p className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">Metadata</p>
-                <pre className="overflow-x-auto rounded-lg border border-border bg-muted/40 p-3 text-xs">{JSON.stringify(selected.meta, null, 2)}</pre>
-              </div>
-            )}
-          </div>
-        )}
-      </Sheet>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

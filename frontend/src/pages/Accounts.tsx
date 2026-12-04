@@ -1,560 +1,236 @@
-import { useEffect, useState } from "react";
-import {
-  AlertTriangle,
-  Clock,
-  KeyRound,
-  LogIn,
-  MoreHorizontal,
-  Pencil,
-  Plus,
-  Radio,
-  RefreshCw,
-  ShieldAlert,
-  Smartphone,
-  Trash2,
-  Users,
-  WifiOff,
-} from "lucide-react";
+import { useMemo, useState } from "react";
+import { AlertTriangle, CheckCircle2, KeyRound, Loader2, MoreHorizontal, Plus, RefreshCw, ShieldQuestion, Trash2, UserRound } from "lucide-react";
 import { api } from "../api";
-import {
-  Alert,
-  AlertDescription,
-  AlertTitle,
-  Badge,
-  Button,
-  Card,
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-  Input,
-  Label,
-  Switch,
-} from "../components/ui";
-import { ConfirmDialog, Sheet } from "../components/ui/overlay";
-import { EmptyState, PageHeader, Spinner, StatusBadge } from "../components/ui/nav";
 import { useApp } from "../store";
 import { usePolling } from "../lib/hooks";
+import { Alert, AlertDescription, AlertTitle, Badge, Button, Input, Label, Switch } from "../components/ui/base";
+import { ConfirmDialog, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../components/ui/overlay";
+import { EmptyState, PageHeader, Spinner, StatCard, StatusBadge } from "../components/ui/nav";
 import type { Account } from "../types";
 import { fmtRelative } from "../utils";
 
-type LoginResult = { ok: boolean; message: string; retry_after: number; channel: string };
+function floodRemaining(a: Account): number | null {
+  if (!a.flood_until) return null;
+  const ms = new Date(a.flood_until).getTime() - Date.now();
+  return ms > 0 ? ms : null;
+}
 
 export default function Accounts() {
   const { notify } = useApp();
+  const accounts = usePolling<Account[]>(() => api.get("/api/accounts"), 10000);
   const [addOpen, setAddOpen] = useState(false);
-  const [edit, setEdit] = useState<Account | null>(null);
-  const [loginAccount, setLoginAccount] = useState<Account | null>(null);
-  const [loginChannel, setLoginChannel] = useState("");
+  const [authId, setAuthId] = useState<number | null>(null);
   const [toDelete, setToDelete] = useState<Account | null>(null);
-  const { data, loading, refresh } = usePolling<Account[]>(() => api.get("/api/accounts"), 8000);
 
-  const accounts = data ?? [];
-  const connected = accounts.filter((a) => a.status === "connected").length;
-  const restricted = accounts.filter((a) => a.flood_until && new Date(a.flood_until) > new Date()).length;
-  const errored = accounts.filter((a) => a.status === "error").length;
+  const list = accounts.data ?? [];
+  const stats = useMemo(() => ({
+    total: list.length,
+    connected: list.filter((a) => a.connected).length,
+    restricted: list.filter((a) => floodRemaining(a) !== null).length,
+    errored: list.filter((a) => a.status === "error").length,
+  }), [list]);
 
-  const connect = async (a: Account) => {
-    try {
-      await api.post(`/api/accounts/${a.id}/connect`);
-      notify("success", "Account connected");
-      refresh();
-    } catch (e) {
-      notify("error", e instanceof Error ? e.message : "Connect failed");
-    }
-  };
-  const disconnect = async (a: Account) => {
-    await api.post(`/api/accounts/${a.id}/disconnect`);
-    notify("info", "Account disconnected");
-    refresh();
-  };
-  const remove = async (a: Account) => {
-    try {
-      await api.del(`/api/accounts/${a.id}`);
-      notify("success", "Account deleted");
-      setToDelete(null);
-      refresh();
-    } catch (e) {
-      notify("error", e instanceof Error ? e.message : "Delete failed");
-    }
-  };
+  const authAccount = list.find((a) => a.id === authId) ?? null;
+  const refresh = () => accounts.refresh();
+
   const reconnectAll = async () => {
     try {
       const res = await api.post<{ attempted: number; connected: number }>("/api/accounts/reconnect-all");
-      notify(
-        res.attempted ? "success" : "info",
-        res.attempted ? `Reconnected ${res.connected}/${res.attempted} account(s)` : "No offline accounts to reconnect",
-      );
+      notify(res.connected ? "success" : "info", res.attempted ? `Reconnected ${res.connected}/${res.attempted}` : "No offline accounts");
       refresh();
     } catch (e) {
       notify("error", e instanceof Error ? e.message : "Reconnect failed");
     }
   };
 
+  const toggleEnabled = async (a: Account, value: boolean) => {
+    try { await api.patch(`/api/accounts/${a.id}`, { enabled: value }); refresh(); }
+    catch (e) { notify("error", e instanceof Error ? e.message : "Update failed"); }
+  };
+
+  const remove = async (a: Account) => {
+    try { await api.del(`/api/accounts/${a.id}`); notify("success", "Account removed"); setToDelete(null); refresh(); }
+    catch (e) { notify("error", e instanceof Error ? e.message : "Delete failed"); }
+  };
+
+  const connect = async (a: Account) => {
+    try { await api.post(`/api/accounts/${a.id}/connect`); notify("success", "Connecting…"); refresh(); }
+    catch (e) { notify("error", e instanceof Error ? e.message : "Connect failed"); }
+  };
+
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Telegram Accounts"
-        description="Connect accounts, complete OTP verification and monitor session health."
-        icon={<Users className="h-5 w-5" />}
-        actions={
-          <>
-            <Button variant="outline" onClick={reconnectAll} disabled={!accounts.length}>
-              <RefreshCw className="h-4 w-4" /> Reconnect all
-            </Button>
-            <Button onClick={() => setAddOpen(true)}><Plus className="h-4 w-4" /> Add account</Button>
-          </>
-        }
+        eyebrow="Telegram identities"
+        title="Accounts"
+        description="Connect and monitor the Telegram accounts that run your campaigns. Sessions and secrets stay encrypted on the server."
+        icon={<UserRound className="h-5 w-5" />}
+        actions={<>
+          <Button variant="outline" onClick={reconnectAll} disabled={!list.length}><RefreshCw className="h-4 w-4" /> Reconnect all</Button>
+          <Button onClick={() => setAddOpen(true)}><Plus className="h-4 w-4" /> Add account</Button>
+        </>}
       />
 
-      {accounts.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2 text-sm">
-          <Badge variant="success">{connected} connected</Badge>
-          <Badge variant="muted">{accounts.length - connected} offline</Badge>
-          {restricted > 0 && <Badge variant="warning">{restricted} rate-limited</Badge>}
-          {errored > 0 && <Badge variant="destructive">{errored} errors</Badge>}
-        </div>
-      )}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <StatCard label="Accounts" value={stats.total} icon={<UserRound className="h-4 w-4" />} tone="primary" animate />
+        <StatCard label="Connected" value={stats.connected} icon={<CheckCircle2 className="h-4 w-4" />} tone="success" animate />
+        <StatCard label="Rate limited" value={stats.restricted} icon={<AlertTriangle className="h-4 w-4" />} tone={stats.restricted ? "warning" : "default"} animate />
+        <StatCard label="Errors" value={stats.errored} icon={<ShieldQuestion className="h-4 w-4" />} tone={stats.errored ? "danger" : "default"} animate />
+      </div>
 
-      {errored > 0 && (
+      {stats.errored > 0 && (
         <Alert variant="destructive">
-          <AlertTitle className="flex items-center gap-2"><AlertTriangle className="h-4 w-4" /> Account errors detected</AlertTitle>
-          <AlertDescription>{errored} account(s) need attention. Use “Complete login” or reconnect to restore sessions.</AlertDescription>
+          <AlertTriangle className="mt-0.5 h-4 w-4 text-destructive" />
+          <div><AlertTitle>Session problems</AlertTitle><AlertDescription>{stats.errored} account(s) reported an error. Reconnect or re-authenticate.</AlertDescription></div>
         </Alert>
       )}
 
-      {loading && accounts.length === 0 ? (
+      {accounts.loading && !accounts.data ? (
         <div className="flex h-56 items-center justify-center text-primary"><Spinner className="h-6 w-6" /></div>
-      ) : accounts.length === 0 ? (
-        <Card>
-          <EmptyState
-            icon={<Smartphone className="h-5 w-5" />}
-            title="No Telegram accounts yet"
-            description="Add an account with its phone number and API credentials, then complete OTP login."
-            action={<Button onClick={() => setAddOpen(true)}><Plus className="h-4 w-4" /> Add account</Button>}
-          />
-        </Card>
+      ) : list.length === 0 ? (
+        <EmptyState icon={<UserRound className="h-5 w-5" />} title="No Telegram accounts" description="Add an account and complete the Telegram login to start sending." action={<Button onClick={() => setAddOpen(true)}><Plus className="h-4 w-4" /> Add account</Button>} />
       ) : (
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {accounts.map((a) => (
-            <AccountCard
-              key={a.id}
-              account={a}
-              onConnect={() => connect(a)}
-              onDisconnect={() => disconnect(a)}
-              onLogin={() => setLoginAccount(a)}
-              onEdit={() => setEdit(a)}
-              onDelete={() => setToDelete(a)}
-            />
-          ))}
+          {list.map((a) => {
+            const flood = floodRemaining(a);
+            const needsAuth = ["new", "disconnected", "code_sent", "need_password", "error"].includes(a.status) && !a.connected;
+            return (
+              <div key={a.id} className="group relative overflow-hidden rounded-xl border border-border bg-card p-5 shadow-panel">
+                <div className="flex items-start gap-3">
+                  <div className="relative">
+                    <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-primary-soft font-display text-base font-semibold uppercase text-primary">{(a.first_name || a.name).slice(0, 1)}</div>
+                    <span className={`absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-card ${a.connected ? "bg-success" : a.status === "error" ? "bg-destructive" : "bg-muted-foreground"}`} />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <p className="truncate font-display text-[15px] font-semibold">{a.name}</p>
+                      {!a.enabled && <Badge variant="muted">disabled</Badge>}
+                    </div>
+                    <p className="mono truncate text-[11px] text-muted-foreground">{a.phone_masked}{a.tg_username ? ` · @${a.tg_username}` : ""}</p>
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      <StatusBadge status={a.status} />
+                      {flood && <Badge variant="warning">FloodWait {fmtRelative(a.flood_until)}</Badge>}
+                    </div>
+                  </div>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild><Button variant="ghost" size="icon-sm" aria-label="Account actions"><MoreHorizontal className="h-4 w-4" /></Button></DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      {a.connected ? (
+                        <DropdownMenuItem onSelect={() => api.post(`/api/accounts/${a.id}/disconnect`).then(refresh)}>Disconnect</DropdownMenuItem>
+                      ) : (
+                        <DropdownMenuItem onSelect={() => connect(a)}>Connect</DropdownMenuItem>
+                      )}
+                      <DropdownMenuItem onSelect={() => setAuthId(a.id)}><KeyRound className="h-4 w-4" /> Authenticate</DropdownMenuItem>
+                      <DropdownMenuItem className="text-destructive focus:text-destructive" onSelect={() => setToDelete(a)}><Trash2 className="h-4 w-4" /> Remove</DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </div>
+
+                {a.last_error && <p className="mt-3 line-clamp-2 rounded-lg bg-destructive/8 px-2.5 py-1.5 text-[11px] text-destructive">{a.last_error}</p>}
+
+                <div className="mt-4 flex items-center justify-between border-t border-border/70 pt-3">
+                  <label className="flex items-center gap-2 text-[12px] text-muted-foreground"><Switch checked={a.enabled} onCheckedChange={(v) => toggleEnabled(a, v)} /> Enabled</label>
+                  <Button size="sm" variant={needsAuth ? "default" : "outline"} onClick={() => setAuthId(a.id)}>
+                    {needsAuth ? <KeyRound className="h-3.5 w-3.5" /> : <CheckCircle2 className="h-3.5 w-3.5" />} {needsAuth ? "Authenticate" : "Manage"}
+                  </Button>
+                </div>
+              </div>
+            );
+          })}
         </div>
       )}
 
-      <AddAccountModal
-        open={addOpen}
-        onClose={() => setAddOpen(false)}
-        onCreated={async (id, channel) => {
-          setAddOpen(false);
-          await refresh();
-          const acc = await api.get<Account>(`/api/accounts/${id}`);
-          setLoginChannel(channel);
-          setLoginAccount(acc);
-        }}
-        notify={notify}
-      />
-
-      {edit && (
-        <EditAccountModal
-          account={edit}
-          onClose={() => setEdit(null)}
-          onSaved={() => {
-            setEdit(null);
-            refresh();
-          }}
-          notify={notify}
-        />
-      )}
-
-      {loginAccount && (
-        <LoginSheet
-          account={loginAccount}
-          initialChannel={loginChannel}
-          onClose={() => {
-            setLoginAccount(null);
-            setLoginChannel("");
-            refresh();
-          }}
-          notify={notify}
-        />
-      )}
-
-      <ConfirmDialog
-        open={!!toDelete}
-        title="Delete account"
-        message={`Delete "${toDelete?.name}"? This removes its session, campaigns and groups. This cannot be undone.`}
-        confirmLabel="Delete account"
-        onConfirm={() => toDelete && remove(toDelete)}
-        onCancel={() => setToDelete(null)}
-      />
+      <AddAccountDialog open={addOpen} onOpenChange={setAddOpen} onDone={refresh} />
+      <AuthDialog account={authAccount} onClose={() => setAuthId(null)} onDone={refresh} />
+      <ConfirmDialog open={!!toDelete} title="Remove account" message={`Remove "${toDelete?.name}"? Its session and campaigns will be deleted. This cannot be undone.`} confirmLabel="Remove" onConfirm={() => toDelete && remove(toDelete)} onCancel={() => setToDelete(null)} />
     </div>
   );
 }
 
-function AccountCard({
-  account,
-  onConnect,
-  onDisconnect,
-  onLogin,
-  onEdit,
-  onDelete,
-}: {
-  account: Account;
-  onConnect: () => void;
-  onDisconnect: () => void;
-  onLogin: () => void;
-  onEdit: () => void;
-  onDelete: () => void;
-}) {
-  const needsLogin = ["new", "code_sent", "need_password"].includes(account.status);
-  const flooding = account.flood_until && new Date(account.flood_until) > new Date();
-  const stale =
-    account.last_connected_at && Date.now() - new Date(account.last_connected_at).getTime() > 7 * 86400000;
-  const initials = account.name.slice(0, 2).toUpperCase();
-
-  return (
-    <Card className="flex flex-col p-5">
-      <div className="flex items-start gap-3">
-        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-brand-500/15 to-brand-700/10 text-sm font-semibold text-primary">
-          {initials}
-        </div>
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
-            <p className="truncate font-semibold">{account.name}</p>
-            <StatusBadge status={account.status} />
-          </div>
-          <p className="truncate text-xs text-muted-foreground">
-            {account.phone_masked}{account.tg_username ? ` · @${account.tg_username}` : ""}
-          </p>
-        </div>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon" aria-label="Account actions"><MoreHorizontal className="h-4 w-4" /></Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuLabel>Manage</DropdownMenuLabel>
-            <DropdownMenuItem onSelect={onEdit}><Pencil className="h-4 w-4" /> Edit account</DropdownMenuItem>
-            <DropdownMenuItem onSelect={onLogin}><KeyRound className="h-4 w-4" /> Login / OTP</DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem className="text-rose-600 focus:text-rose-600" onSelect={onDelete}><Trash2 className="h-4 w-4" /> Delete</DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </div>
-
-      <div className="mt-4 grid grid-cols-2 gap-2 text-xs">
-        <div className="rounded-lg bg-muted/50 px-3 py-2">
-          <p className="text-muted-foreground">Last connected</p>
-          <p className="mt-0.5 font-medium">{account.last_connected_at ? fmtRelative(account.last_connected_at) : "Never"}</p>
-        </div>
-        <div className="rounded-lg bg-muted/50 px-3 py-2">
-          <p className="text-muted-foreground">Session</p>
-          <p className="mt-0.5 font-medium">{account.connected ? "Active" : "Inactive"}</p>
-        </div>
-      </div>
-
-      {(flooding || stale || account.status === "error") && (
-        <div className="mt-3 space-y-1.5">
-          {flooding && <p className="flex items-center gap-1.5 text-xs text-amber-600 dark:text-amber-400"><Clock className="h-3.5 w-3.5" /> FloodWait until {fmtRelative(account.flood_until)}</p>}
-          {stale && !flooding && <p className="flex items-center gap-1.5 text-xs text-amber-600 dark:text-amber-400"><AlertTriangle className="h-3.5 w-3.5" /> Session may be stale</p>}
-          {account.status === "error" && <p className="flex items-center gap-1.5 text-xs text-rose-600 dark:text-rose-400"><ShieldAlert className="h-3.5 w-3.5" /> {account.last_error || "Reconnection required"}</p>}
-        </div>
-      )}
-
-      <div className="mt-4 flex flex-wrap gap-2">
-        {account.connected ? (
-          <Button variant="outline" onClick={onDisconnect}><WifiOff className="h-4 w-4" /> Disconnect</Button>
-        ) : needsLogin ? (
-          <Button onClick={onLogin}><KeyRound className="h-4 w-4" /> Complete login</Button>
-        ) : (
-          <Button onClick={onConnect}><Radio className="h-4 w-4" /> Connect</Button>
-        )}
-        {!needsLogin && <Button variant="ghost" onClick={onLogin}><LogIn className="h-4 w-4" /> {account.connected ? "Re-login" : "Login"}</Button>}
-      </div>
-    </Card>
-  );
-}
-
-const emptyForm = { name: "", phone: "", api_id: "", api_hash: "" };
-
-function AddAccountModal({
-  open,
-  onClose,
-  onCreated,
-  notify,
-}: {
-  open: boolean;
-  onClose: () => void;
-  onCreated: (id: number, channel: string) => void;
-  notify: (k: "success" | "error" | "info", t: string) => void;
-}) {
-  const [form, setForm] = useState(emptyForm);
-  const [saving, setSaving] = useState(false);
-  const set = (p: Partial<typeof form>) => setForm((f) => ({ ...f, ...p }));
-
+function AddAccountDialog({ open, onOpenChange, onDone }: { open: boolean; onOpenChange: (v: boolean) => void; onDone: () => void }) {
+  const { notify } = useApp();
+  const [form, setForm] = useState({ name: "", phone: "", api_id: "", api_hash: "" });
+  const [busy, setBusy] = useState(false);
   const save = async () => {
-    setSaving(true);
-    let channel = "";
+    setBusy(true);
     try {
-      const payload: Record<string, unknown> = { name: form.name, phone: form.phone };
-      if (form.api_id) payload.api_id = Number(form.api_id);
-      if (form.api_hash) payload.api_hash = form.api_hash;
-      const created = await api.post<Account>("/api/accounts", payload);
-      try {
-        const res = await api.post<LoginResult>(`/api/accounts/${created.id}/send_code`, { force_sms: false });
-        channel = res.channel || "";
-        if (res.ok) notify("success", res.message);
-        else notify("info", res.message);
-      } catch (e) {
-        notify("info", e instanceof Error ? e.message : "Account added. Request a login code.");
-      }
-      setForm(emptyForm);
-      onCreated(created.id, channel);
+      await api.post("/api/accounts", {
+        name: form.name, phone: form.phone,
+        api_id: form.api_id ? Number(form.api_id) : undefined,
+        api_hash: form.api_hash || undefined,
+      });
+      notify("success", "Account added — click Authenticate to sign in");
+      onOpenChange(false);
+      setForm({ name: "", phone: "", api_id: "", api_hash: "" });
+      onDone();
     } catch (e) {
       notify("error", e instanceof Error ? e.message : "Could not add account");
-    } finally {
-      setSaving(false);
-    }
+    } finally { setBusy(false); }
   };
-
   return (
-    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent wide>
-        <DialogHeader>
-          <DialogTitle>Add Telegram account</DialogTitle>
-          <DialogDescription>API credentials are encrypted at rest and never shown again.</DialogDescription>
-        </DialogHeader>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <div className="space-y-1.5"><Label htmlFor="a-name">Account name</Label><Input id="a-name" value={form.name} onChange={(e) => set({ name: e.target.value })} placeholder="Main account" /></div>
-          <div className="space-y-1.5"><Label htmlFor="a-phone">Phone number</Label><Input id="a-phone" value={form.phone} onChange={(e) => set({ phone: e.target.value })} placeholder="+14155550123" /></div>
-          <div className="space-y-1.5"><Label htmlFor="a-api-id">API ID <span className="text-muted-foreground">(optional)</span></Label><Input id="a-api-id" value={form.api_id} onChange={(e) => set({ api_id: e.target.value })} placeholder="Uses server default" /></div>
-          <div className="space-y-1.5"><Label htmlFor="a-api-hash">API Hash <span className="text-muted-foreground">(optional)</span></Label><Input id="a-api-hash" type="password" value={form.api_hash} onChange={(e) => set({ api_hash: e.target.value })} placeholder="Uses server default" /></div>
-        </div>
-        <p className="mt-3 text-xs text-muted-foreground">Sending schedule, daily limits and randomization are configured per campaign.</p>
-        <DialogFooter>
-          <Button variant="outline" onClick={onClose}>Cancel</Button>
-          <Button onClick={save} disabled={saving || !form.name || !form.phone}>{saving ? "Adding…" : "Add account"}</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function EditAccountModal({
-  account,
-  onClose,
-  onSaved,
-  notify,
-}: {
-  account: Account;
-  onClose: () => void;
-  onSaved: () => void;
-  notify: (k: "success" | "error" | "info", t: string) => void;
-}) {
-  const [name, setName] = useState(account.name);
-  const [enabled, setEnabled] = useState(account.enabled);
-  const [saving, setSaving] = useState(false);
-
-  const save = async () => {
-    setSaving(true);
-    try {
-      await api.patch(`/api/accounts/${account.id}`, { name, enabled });
-      notify("success", "Account updated");
-      onSaved();
-    } catch (e) {
-      notify("error", e instanceof Error ? e.message : "Update failed");
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
-        <DialogHeader><DialogTitle>Edit {account.name}</DialogTitle><DialogDescription>Connection identity and master switch.</DialogDescription></DialogHeader>
-        <div className="space-y-4">
-          <div className="space-y-1.5"><Label htmlFor="e-name">Account name</Label><Input id="e-name" value={name} onChange={(e) => setName(e.target.value)} /></div>
-          <label className="flex items-center gap-3 text-sm"><Switch checked={enabled} onCheckedChange={setEnabled} /> Account enabled</label>
-          <p className="text-xs text-muted-foreground">Sending schedule, daily limits and operating hours are configured per campaign.</p>
+        <DialogHeader><DialogTitle>Add Telegram account</DialogTitle><DialogDescription>Provide the phone number. API credentials default to the instance configuration.</DialogDescription></DialogHeader>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div className="space-y-1.5"><Label htmlFor="acc-label">Label</Label><Input id="acc-label" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Support team" /></div>
+          <div className="space-y-1.5"><Label htmlFor="acc-phone">Phone</Label><Input id="acc-phone" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} placeholder="+15550001000" /></div>
+          <div className="space-y-1.5"><Label htmlFor="acc-api-id">API ID <span className="text-muted-foreground">(optional)</span></Label><Input id="acc-api-id" value={form.api_id} onChange={(e) => setForm({ ...form, api_id: e.target.value })} /></div>
+          <div className="space-y-1.5"><Label htmlFor="acc-api-hash">API hash <span className="text-muted-foreground">(optional)</span></Label><Input id="acc-api-hash" type="password" value={form.api_hash} onChange={(e) => setForm({ ...form, api_hash: e.target.value })} /></div>
         </div>
-        <DialogFooter>
-          <Button variant="outline" onClick={onClose}>Cancel</Button>
-          <Button onClick={save} disabled={saving}>{saving ? "Saving…" : "Save changes"}</Button>
-        </DialogFooter>
+        <DialogFooter><Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button><Button onClick={save} disabled={busy || !form.name || !form.phone}>{busy && <Loader2 className="h-4 w-4 animate-spin" />} Add account</Button></DialogFooter>
       </DialogContent>
     </Dialog>
   );
 }
 
-function LoginSheet({
-  account,
-  initialChannel,
-  onClose,
-  notify,
-}: {
-  account: Account;
-  initialChannel: string;
-  onClose: () => void;
-  notify: (k: "success" | "error" | "info", t: string) => void;
-}) {
-  const initialStep: "send" | "code" | "password" =
-    account.status === "need_password" ? "password" : account.status === "code_sent" ? "code" : "send";
-  const [step, setStep] = useState<"send" | "code" | "password">(initialStep);
+function AuthDialog({ account, onClose, onDone }: { account: Account | null; onClose: () => void; onDone: () => void }) {
+  const { notify } = useApp();
   const [code, setCode] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [cooldown, setCooldown] = useState(0);
-  const [channel, setChannel] = useState(initialChannel);
+  const open = !!account;
 
-  useEffect(() => {
-    if (cooldown <= 0) return;
-    const id = setInterval(() => setCooldown((c) => Math.max(0, c - 1)), 1000);
-    return () => clearInterval(id);
-  }, [cooldown]);
-
-  const channelText = (c: string) =>
-    c === "app"
-      ? "your Telegram app (official “Telegram” service chat)"
-      : c === "sms"
-        ? "via SMS"
-        : c === "call"
-          ? "via phone call"
-          : "to your Telegram account";
-
-  const sendCode = async (forceSms = false) => {
+  const call = async (path: string, body?: unknown) => {
+    if (!account) return;
     setBusy(true);
-    setError("");
     try {
-      const res = await api.post<LoginResult>(`/api/accounts/${account.id}/send_code`, { force_sms: forceSms });
-      if (res.ok) {
-        setChannel(res.channel || "");
-        notify("success", res.message || "Login code sent");
-        if (res.message.toLowerCase().includes("already logged in")) {
-          onClose();
-          return;
-        }
-        setStep("code");
-        setCode("");
-      } else {
-        setError(res.message);
-        if (res.retry_after > 0) {
-          setCooldown(res.retry_after);
-          setStep("code");
-        }
-      }
+      await api.post(`/api/accounts/${account.id}/${path}`, body);
+      onDone();
+      notify("success", "Step complete");
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not send code");
-    } finally {
-      setBusy(false);
-    }
+      notify("error", e instanceof Error ? e.message : "Failed");
+    } finally { setBusy(false); }
   };
 
-  const verify = async () => {
-    setBusy(true);
-    setError("");
-    try {
-      const res = await api.post<{ ok: boolean; message: string; password_required: boolean }>(
-        `/api/accounts/${account.id}/verify_code`,
-        { code },
-      );
-      if (res.ok) { notify("success", "Account connected"); onClose(); return; }
-      if (res.password_required) { notify("info", "Two-factor password required"); setStep("password"); }
-      else setError(res.message);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Verification failed");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const verifyPassword = async () => {
-    setBusy(true);
-    setError("");
-    try {
-      const res = await api.post<{ ok: boolean; message: string }>(`/api/accounts/${account.id}/verify_password`, { password });
-      if (res.ok) { notify("success", "Account connected"); onClose(); }
-      else setError(res.message);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Two-factor sign-in failed");
-    } finally {
-      setBusy(false);
-    }
-  };
+  const stage = account?.status === "code_sent" ? "code" : account?.status === "need_password" ? "password" : "start";
 
   return (
-    <Sheet open onOpenChange={(o) => !o && onClose()} title={`Login · ${account.name}`} description="Codes and passwords are never stored.">
-      <div className="space-y-4">
-        <div className="flex items-center gap-2 text-xs text-muted-foreground">
-          <Badge variant={step === "password" ? "warning" : "info"}>{step === "password" ? "Step 2 · 2FA" : step === "code" ? "Step 1 · Code" : "Step 1 · Send"}</Badge>
-          <span>Telegram will message {account.phone_masked}</span>
-        </div>
-
-        {step === "send" && (
-          <div className="space-y-3">
-            <Button onClick={() => sendCode(false)} disabled={busy}>Send login code</Button>
-            <button className="block text-xs font-medium text-primary hover:underline" onClick={() => sendCode(true)} disabled={busy}>
-              Send the code via SMS instead
-            </button>
+    <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Authenticate {account?.name}</DialogTitle>
+          <DialogDescription>Complete the Telegram login. Codes and 2FA passwords are never stored.</DialogDescription>
+        </DialogHeader>
+        {stage === "start" && (
+          <div className="space-y-4">
+            <p className="text-[13px] text-muted-foreground">Send a login code to <span className="mono text-foreground">{account?.phone_masked}</span>.</p>
+            <Button onClick={() => call("send_code", { force_sms: false })} disabled={busy}>{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <KeyRound className="h-4 w-4" />} Send code</Button>
           </div>
         )}
-
-        {step === "code" && (
-          <div className="space-y-3">
-            {channel && <p className="rounded-lg bg-muted px-3 py-2 text-xs text-muted-foreground">Code sent to {channelText(channel)}.</p>}
-            <div className="space-y-1.5">
-              <Label>Login code</Label>
-              <Input
-                className="tracking-[0.3em]"
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                placeholder="12345"
-                value={code}
-                onChange={(e) => setCode(e.target.value.replace(/[^0-9]/g, ""))}
-                onKeyDown={(e) => e.key === "Enter" && code.length >= 3 && verify()}
-                autoFocus
-              />
-            </div>
-            <div className="flex items-center justify-between">
-              <Button variant="outline" onClick={() => sendCode(false)} disabled={busy || cooldown > 0}>
-                {cooldown > 0 ? `Resend in ${cooldown}s` : "Resend code"}
-              </Button>
-              <Button onClick={verify} disabled={busy || code.length < 3}>Verify</Button>
-            </div>
-            <button className="text-xs font-medium text-primary hover:underline" onClick={() => sendCode(true)} disabled={busy}>
-              Didn’t receive it? Send via SMS
-            </button>
+        {stage === "code" && (
+          <div className="space-y-4">
+            <div className="space-y-1.5"><Label htmlFor="acc-code">Login code</Label><Input id="acc-code" value={code} onChange={(e) => setCode(e.target.value)} placeholder="12345" className="mono" /></div>
+            <Button onClick={() => call("verify_code", { code })} disabled={busy || code.length < 3}>{busy && <Loader2 className="h-4 w-4 animate-spin" />} Verify code</Button>
           </div>
         )}
-
-        {step === "password" && (
-          <div className="space-y-3">
-            <div className="space-y-1.5">
-              <Label>Two-factor password</Label>
-              <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} onKeyDown={(e) => e.key === "Enter" && password && verifyPassword()} autoFocus />
-            </div>
-            <Button onClick={verifyPassword} disabled={busy || !password}>Verify password</Button>
+        {stage === "password" && (
+          <div className="space-y-4">
+            <div className="space-y-1.5"><Label htmlFor="acc-2fa">Two-step password</Label><Input id="acc-2fa" type="password" value={password} onChange={(e) => setPassword(e.target.value)} /></div>
+            <Button onClick={() => call("verify_password", { password })} disabled={busy || !password}>{busy && <Loader2 className="h-4 w-4 animate-spin" />} Submit password</Button>
           </div>
         )}
-
-        {error && <p className="rounded-lg bg-rose-500/10 px-3 py-2 text-sm text-rose-600 dark:text-rose-400">{error}</p>}
-      </div>
-    </Sheet>
+        <DialogFooter><Button variant="outline" onClick={onClose}>Close</Button></DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

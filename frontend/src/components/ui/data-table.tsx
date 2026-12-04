@@ -1,5 +1,6 @@
 import * as React from "react";
-import { flexRender,
+import {
+  flexRender,
   getCoreRowModel,
   getFilteredRowModel,
   getPaginationRowModel,
@@ -34,6 +35,7 @@ export interface DataTableProps<TData> {
   enableSelection?: boolean;
   onSelectionChange?: (rows: TData[]) => void;
   bulkActions?: (rows: TData[]) => React.ReactNode;
+  dense?: boolean;
 }
 
 export function DataTable<TData>({
@@ -54,6 +56,7 @@ export function DataTable<TData>({
   enableSelection = false,
   onSelectionChange,
   bulkActions,
+  dense = false,
 }: DataTableProps<TData>) {
   const [sorting, setSorting] = React.useState<SortingState>(initialSorting);
   const [globalFilter, setGlobalFilter] = React.useState("");
@@ -72,12 +75,7 @@ export function DataTable<TData>({
         />
       ),
       cell: ({ row }) => (
-        <Checkbox
-          checked={row.getIsSelected()}
-          onCheckedChange={(v) => row.toggleSelected(!!v)}
-          onClick={(e) => e.stopPropagation()}
-          aria-label="Select row"
-        />
+        <Checkbox checked={row.getIsSelected()} onCheckedChange={(v) => row.toggleSelected(!!v)} onClick={(e) => e.stopPropagation()} aria-label="Select row" />
       ),
       enableSorting: false,
       enableHiding: false,
@@ -99,8 +97,7 @@ export function DataTable<TData>({
     getSortedRowModel: getSortedRowModel(),
     getFilteredRowModel: getFilteredRowModel(),
     getPaginationRowModel: getPaginationRowModel(),
-    globalFilterFn: (row, _id, value) =>
-      JSON.stringify(row.original).toLowerCase().includes(String(value).toLowerCase()),
+    globalFilterFn: (row, _id, value) => JSON.stringify(row.original).toLowerCase().includes(String(value).toLowerCase()),
     getRowId,
     initialState: { pagination: { pageSize } },
   });
@@ -113,20 +110,15 @@ export function DataTable<TData>({
 
   const rows = table.getRowModel().rows;
   const total = table.getFilteredRowModel().rows.length;
+  const pad = dense ? "px-3 py-2" : "px-4 py-3";
 
   return (
     <div className={cn("space-y-3", className)}>
       <div className="flex flex-wrap items-center gap-2">
         {!hideSearch && (
-          <div className="relative min-w-[220px] flex-1 sm:max-w-xs">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              value={globalFilter}
-              onChange={(e) => setGlobalFilter(e.target.value)}
-              placeholder={searchPlaceholder}
-              className="pl-9"
-              aria-label={searchPlaceholder}
-            />
+          <div className="relative min-w-[200px] flex-1 sm:max-w-xs">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+            <Input value={globalFilter} onChange={(e) => setGlobalFilter(e.target.value)} placeholder={searchPlaceholder} className="pl-9" aria-label={searchPlaceholder} />
           </div>
         )}
         {filters}
@@ -135,8 +127,7 @@ export function DataTable<TData>({
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button variant="outline" size="sm">
-                <Columns3 className="h-4 w-4" />
-                Columns
+                <Columns3 className="h-3.5 w-3.5" /> Columns
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-52">
@@ -146,11 +137,7 @@ export function DataTable<TData>({
                 if (!column.getCanHide()) return null;
                 return (
                   <DropdownMenuItem key={column.id} className="gap-2" onSelect={(e) => e.preventDefault()}>
-                    <Checkbox
-                      checked={column.getIsVisible()}
-                      onCheckedChange={(v) => column.toggleVisibility(!!v)}
-                      aria-label={`Toggle ${column.id}`}
-                    />
+                    <Checkbox checked={column.getIsVisible()} onCheckedChange={(v) => column.toggleVisibility(!!v)} aria-label={`Toggle ${column.id}`} />
                     <span className="capitalize">{column.id.replace(/_/g, " ")}</span>
                   </DropdownMenuItem>
                 );
@@ -161,34 +148,29 @@ export function DataTable<TData>({
       </div>
 
       {enableSelection && selectedRows.length > 0 && bulkActions && (
-        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-primary/30 bg-primary/5 px-3 py-2 text-sm">
-          <span className="font-medium">{selectedRows.length} selected</span>
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-primary/25 bg-primary-soft px-3 py-2 text-[13px]">
+          <span className="font-medium text-primary">{selectedRows.length} selected</span>
           <div className="ml-auto flex flex-wrap gap-2">{bulkActions(selectedRows)}</div>
         </div>
       )}
 
-      <div className="overflow-x-auto rounded-xl border border-border">
+      <div className="overflow-x-auto rounded-xl border border-border bg-card">
         <table className="w-full min-w-[640px] text-sm">
-          <thead className="bg-muted/50 text-left text-xs uppercase tracking-wide text-muted-foreground">
+          <thead className="border-b border-border bg-muted/40 text-left text-[11px] uppercase tracking-[0.08em] text-muted-foreground">
             {table.getHeaderGroups().map((headerGroup) => (
               <tr key={headerGroup.id}>
                 {headerGroup.headers.map((header) => {
                   const sorted = header.column.getIsSorted();
                   return (
-                    <th key={header.id} className="whitespace-nowrap px-4 py-3 font-medium">
+                    <th key={header.id} className={cn("whitespace-nowrap font-medium", pad)}>
                       {header.isPlaceholder ? null : header.column.getCanSort() ? (
-                        <button
-                          className="inline-flex items-center gap-1 hover:text-foreground"
-                          onClick={header.column.getToggleSortingHandler()}
-                        >
+                        <button className="inline-flex items-center gap-1 transition-colors hover:text-foreground" onClick={header.column.getToggleSortingHandler()}>
                           {flexRender(header.column.columnDef.header, header.getContext())}
                           {sorted === "asc" ? <ArrowUp className="h-3 w-3" /> : null}
                           {sorted === "desc" ? <ArrowDown className="h-3 w-3" /> : null}
                         </button>
                       ) : (
-                        <span className="inline-flex items-center gap-1">
-                          {flexRender(header.column.columnDef.header, header.getContext())}
-                        </span>
+                        <span className="inline-flex items-center gap-1">{flexRender(header.column.columnDef.header, header.getContext())}</span>
                       )}
                     </th>
                   );
@@ -196,7 +178,7 @@ export function DataTable<TData>({
               </tr>
             ))}
           </thead>
-          <tbody className="divide-y divide-border">
+          <tbody className="divide-y divide-border/70">
             {rows.map((row) => (
               <tr
                 key={row.id}
@@ -204,7 +186,7 @@ export function DataTable<TData>({
                 className={cn("transition-colors hover:bg-muted/40", onRowClick && "cursor-pointer")}
               >
                 {row.getVisibleCells().map((cell) => (
-                  <td key={cell.id} className="px-4 py-3 align-middle">
+                  <td key={cell.id} className={cn("align-middle", pad)}>
                     {flexRender(cell.column.columnDef.cell, cell.getContext())}
                   </td>
                 ))}
@@ -212,30 +194,19 @@ export function DataTable<TData>({
             ))}
           </tbody>
         </table>
-        {rows.length === 0 && (
-          <EmptyState
-            icon={<SlidersHorizontal className="h-5 w-5" />}
-            title={emptyTitle}
-            description={emptyDescription}
-            action={emptyAction}
-          />
-        )}
+        {rows.length === 0 && <EmptyState icon={<SlidersHorizontal className="h-5 w-5" />} title={emptyTitle} description={emptyDescription} action={emptyAction} />}
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
-        <span>
-          {total === 0 ? "0" : `${table.getState().pagination.pageIndex * pageSize + 1}-${Math.min(
-            (table.getState().pagination.pageIndex + 1) * pageSize,
-            total,
-          )}`}{" "}
-          of {total}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-muted-foreground">
+        <span className="tabular">
+          {total === 0 ? "0" : `${table.getState().pagination.pageIndex * pageSize + 1}-${Math.min((table.getState().pagination.pageIndex + 1) * pageSize, total)}`} of {total}
         </span>
         <div className="flex items-center gap-2">
           <Button variant="outline" size="sm" onClick={() => table.previousPage()} disabled={!table.getCanPreviousPage()}>
-            <ChevronLeft className="h-4 w-4" /> Prev
+            <ChevronLeft className="h-3.5 w-3.5" /> Prev
           </Button>
           <Button variant="outline" size="sm" onClick={() => table.nextPage()} disabled={!table.getCanNextPage()}>
-            Next <ChevronRight className="h-4 w-4" />
+            Next <ChevronRight className="h-3.5 w-3.5" />
           </Button>
         </div>
       </div>

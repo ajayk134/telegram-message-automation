@@ -1,128 +1,107 @@
 import { useState } from "react";
-import { ArrowRight, BarChart3, Lock, Moon, Send, ShieldCheck, Sparkles, Sun, Users } from "lucide-react";
+import { ArrowRight, Loader2, Lock, ShieldCheck, Sparkles, Zap } from "lucide-react";
+import { motion } from "motion/react";
 import { useApp } from "../store";
 import { Button, Input, Label } from "../components/ui/base";
 
 export default function Login() {
-  const { login, notify, theme, toggleTheme } = useApp();
-  const [username, setUsername] = useState("admin");
+  const { login } = useApp();
+  const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
-  const [loading, setLoading] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setLoading(true);
+    setBusy(true);
+    setError(null);
     try {
       await login(username, password);
     } catch (err) {
-      notify("error", err instanceof Error ? err.message : "Login failed");
+      setError(err instanceof Error ? err.message : "Sign in failed");
     } finally {
-      setLoading(false);
+      setBusy(false);
     }
   };
 
   return (
-    <div className="relative flex min-h-screen bg-background">
-      <div className="absolute right-4 top-4 z-10">
-        <Button variant="outline" size="icon" onClick={toggleTheme} aria-label="Toggle theme">
-          {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-        </Button>
-      </div>
-
+    <div className="grid min-h-screen lg:grid-cols-[1.05fr_1fr]">
       {/* Brand panel */}
-      <div className="relative hidden w-1/2 flex-col justify-between overflow-hidden border-r border-border bg-gradient-to-br from-brand-950 via-brand-900 to-slate-950 p-12 text-white lg:flex">
-        <div className="pointer-events-none absolute inset-0 opacity-40 [background-image:radial-gradient(circle_at_20%_20%,rgba(99,102,241,0.45),transparent_45%),radial-gradient(circle_at_80%_70%,rgba(56,189,248,0.25),transparent_40%)]" />
-        <div className="relative">
-          <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-white/10 backdrop-blur">
-              <Send className="h-5 w-5" />
-            </div>
-            <div>
-              <p className="text-sm font-semibold">Campaign Manager</p>
-              <p className="text-xs text-white/60">Telegram automation suite</p>
-            </div>
+      <div className="relative hidden overflow-hidden bg-[#06201f] text-white lg:flex lg:flex-col lg:justify-between lg:p-12">
+        <div className="pointer-events-none absolute -right-32 -top-32 h-96 w-96 rounded-full bg-brand-500/25 blur-3xl" />
+        <div className="pointer-events-none absolute -bottom-40 -left-24 h-96 w-96 rounded-full bg-brand-700/30 blur-3xl" />
+
+        <div className="relative flex items-center gap-3">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-brand-400 to-brand-700 shadow-lg shadow-brand-500/30">
+            <svg viewBox="0 0 32 32" className="h-6 w-6" fill="none"><path d="M8 17.2 24 8.5l-4.6 14.1-4.1-5.2-3.4 2.6-.9-4.3z" fill="white" /></svg>
+          </div>
+          <div>
+            <p className="font-display text-lg font-semibold leading-none">Dispatch</p>
+            <p className="text-xs text-white/60">Telegram campaign operations</p>
           </div>
         </div>
 
         <div className="relative max-w-md">
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 text-xs font-medium text-white/80 backdrop-blur">
-            <Sparkles className="h-3.5 w-3.5" /> Premium self-hosted
-          </span>
-          <h1 className="mt-5 text-4xl font-semibold leading-tight tracking-tight text-balance">
-            Run Telegram campaigns with clarity and control.
-          </h1>
-          <p className="mt-4 text-sm leading-relaxed text-white/65">
-            Manage accounts, audiences and schedules from one elegant workspace — built for operators who value reliability.
+          <motion.h1 initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5 }} className="font-display text-4xl font-semibold leading-[1.1] tracking-tight">
+            Run Telegram outreach like a <span className="text-brand-300">control room</span>.
+          </motion.h1>
+          <p className="mt-4 text-[15px] leading-relaxed text-white/70">
+            Orchestrate many accounts, audiences and sequences with live delivery monitoring,
+            automated pacing and rate-limit-safe execution.
           </p>
-          <div className="mt-8 grid grid-cols-3 gap-3">
+          <div className="mt-8 space-y-3">
             {[
-              { icon: Users, label: "Multi-account" },
-              { icon: BarChart3, label: "Live analytics" },
-              { icon: ShieldCheck, label: "Rate-limit safe" },
-            ].map((f) => (
-              <div key={f.label} className="rounded-xl border border-white/10 bg-white/5 p-3 backdrop-blur">
-                <f.icon className="h-4 w-4 text-white/70" />
-                <p className="mt-2 text-xs font-medium text-white/80">{f.label}</p>
-              </div>
+              { icon: Zap, t: "Persistent, restart-safe scheduler" },
+              { icon: ShieldCheck, t: "FloodWait-aware, account-level safety" },
+              { icon: Sparkles, t: "Markdown campaigns with live preview" },
+            ].map((f, i) => (
+              <motion.div key={f.t} initial={{ opacity: 0, x: -8 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: 0.15 + i * 0.08 }} className="flex items-center gap-3 text-sm text-white/80">
+                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-white/10"><f.icon className="h-3.5 w-3.5 text-brand-300" /></span>
+                {f.t}
+              </motion.div>
             ))}
           </div>
         </div>
 
-        <p className="relative text-xs text-white/40">Single-admin instance · no public registration</p>
+        <p className="relative text-xs text-white/40">Self-hosted · single administrator · no third-party analytics</p>
       </div>
 
-      {/* Form panel */}
-      <div className="flex w-full flex-col items-center justify-center px-6 py-12 lg:w-1/2">
-        <div className="w-full max-w-sm">
-          <div className="mb-8 flex flex-col items-center gap-3 lg:hidden">
-            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-brand-500 to-brand-700 text-white shadow-lg shadow-brand-600/25">
-              <Send className="h-5 w-5" />
+      {/* Auth panel */}
+      <div className="flex items-center justify-center bg-background px-6 py-12">
+        <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.35 }} className="w-full max-w-sm">
+          <div className="mb-8 flex items-center gap-3 lg:hidden">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-brand-400 to-brand-700 text-white shadow-lg shadow-brand-500/30">
+              <svg viewBox="0 0 32 32" className="h-6 w-6" fill="none"><path d="M8 17.2 24 8.5l-4.6 14.1-4.1-5.2-3.4 2.6-.9-4.3z" fill="white" /></svg>
             </div>
-            <div className="text-center">
-              <h1 className="text-xl font-semibold">Campaign Manager</h1>
-              <p className="text-sm text-muted-foreground">Sign in to your admin workspace</p>
-            </div>
+            <p className="font-display text-lg font-semibold">Dispatch</p>
           </div>
 
-          <div className="hidden lg:block">
-            <h2 className="text-2xl font-semibold tracking-tight">Welcome back</h2>
-            <p className="mt-1 text-sm text-muted-foreground">Sign in to manage your Telegram operations.</p>
-          </div>
+          <h2 className="font-display text-2xl font-semibold tracking-tight">Welcome back</h2>
+          <p className="mt-1.5 text-[13px] text-muted-foreground">Sign in to your campaign workspace.</p>
 
           <form onSubmit={submit} className="mt-8 space-y-4">
             <div className="space-y-1.5">
               <Label htmlFor="username">Username</Label>
-              <Input
-                id="username"
-                autoComplete="username"
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                placeholder="admin"
-              />
+              <Input id="username" autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} placeholder="admin" required />
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="password">Password</Label>
-              <Input
-                id="password"
-                type="password"
-                autoComplete="current-password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••"
-                autoFocus
-              />
+              <Input id="password" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" required />
             </div>
-            <Button type="submit" size="lg" className="w-full" disabled={loading || !password}>
-              {loading ? "Signing in…" : "Sign in"}
-              {!loading && <ArrowRight className="h-4 w-4" />}
+            {error && (
+              <div className="flex items-start gap-2 rounded-xl border border-destructive/30 bg-destructive/8 px-3 py-2.5 text-[13px] text-foreground">
+                <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-destructive" /> {error}
+              </div>
+            )}
+            <Button type="submit" size="lg" className="w-full" disabled={busy}>
+              {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowRight className="h-4 w-4" />} Sign in
             </Button>
           </form>
 
-          <div className="mt-6 flex items-center gap-2 rounded-xl border border-border bg-muted/40 px-3 py-2.5 text-xs text-muted-foreground">
-            <Lock className="h-3.5 w-3.5" />
-            Protected admin area. Credentials are stored securely in Doppler.
-          </div>
-        </div>
+          <p className="mt-8 flex items-center gap-2 text-[11px] text-muted-foreground">
+            <ShieldCheck className="h-3.5 w-3.5 text-primary" /> Sessions are httpOnly and CSRF-protected.
+          </p>
+        </motion.div>
       </div>
     </div>
   );

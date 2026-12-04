@@ -1,557 +1,386 @@
 import { useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
-  Bookmark,
-  Download,
-  LayoutGrid,
-  List,
-  MoreHorizontal,
-  Pause,
-  Play,
-  Plus,
-  Search,
-  Send,
-  Sparkles,
-  Square,
-  Table2,
+  Bookmark, CalendarClock, Copy, Download, LayoutGrid, List, MoreHorizontal, Pause, Play, Plus,
+  Send, SlidersHorizontal, Sparkles, Square, Timer, Trash2, TriangleAlert,
 } from "lucide-react";
 import { api } from "../api";
-import {
-  Badge,
-  Button,
-  Card,
-  CardContent,
-  Input,
-  Progress,
-  Select,
-} from "../components/ui/base";
-import { DataTable } from "../components/ui/data-table";
-import {
-  ConfirmDialog,
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "../components/ui/overlay";
-import { EmptyState, PageHeader, Spinner, StatCard, StatusBadge } from "../components/ui/nav";
-import { CampaignDetailSheet } from "../components/campaigns/CampaignDetail";
-import { CampaignEditor } from "../components/campaigns/CampaignEditor";
-import { GlobalCampaignModal } from "../components/campaigns/GlobalCampaignModal";
-import { TemplatesSheet } from "../components/campaigns/TemplatesSheet";
 import { useApp } from "../store";
 import { usePolling } from "../lib/hooks";
+import { useSavedViews } from "../lib/saved";
+import { Badge, Button, Card, CardContent, Input, Progress, Select, Skeleton } from "../components/ui/base";
+import { DataTable } from "../components/ui/data-table";
+import { ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "../components/ui/overlay";
+import { EmptyState, PageHeader, StatCard, StatusBadge } from "../components/ui/nav";
+import { CampaignDrawer } from "../components/campaigns/CampaignDrawer";
 import type { Account, Campaign } from "../types";
-import { categorizeError, downloadCsv, fmtNextRun, fmtRelative } from "../utils";
+import { downloadCsv, fmtNextRun, fmtRelative } from "../utils";
 
-interface Batch {
-  batch_id: string;
-  name: string;
-  total: number;
-  running: number;
-  paused: number;
-  stopped: number;
-  draft: number;
-}
+type View = "grid" | "table";
 
-type View = "cards" | "table" | "board";
+const isRunning = (c: Campaign) => c.status === "running";
+const isPaused = (c: Campaign) => c.status === "paused";
 
 export default function Campaigns() {
+  const navigate = useNavigate();
   const { notify } = useApp();
-  const [view, setView] = useState<View>("cards");
+  const [view, setView] = useState<View>("grid");
   const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState("all");
-  const [accountFilter, setAccountFilter] = useState("all");
-  const [sortBy, setSortBy] = useState("recent");
-
-  const [editor, setEditor] = useState<Campaign | "new" | null>(null);
-  const [globalOpen, setGlobalOpen] = useState(false);
-  const [templatesOpen, setTemplatesOpen] = useState(false);
+  const [status, setStatus] = useState("all");
+  const [accountId, setAccountId] = useState("all");
+  const [sort, setSort] = useState("recent");
   const [detail, setDetail] = useState<Campaign | null>(null);
-  const [toDelete, setToDelete] = useState<Campaign | null>(null);
+  const [toDelete, setToDelete] = useState<Campaign[] | null>(null);
   const [selected, setSelected] = useState<Campaign[]>([]);
-  const [bulkToDelete, setBulkToDelete] = useState<Campaign[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const { views, add } = useSavedViews("views:campaigns", [
+    { id: "active", name: "Active", query: "", status: "running" },
+    { id: "drafts", name: "Drafts", query: "", status: "draft" },
+    { id: "needs-attention", name: "Needs attention", query: "", status: "stopped" },
+  ]);
 
-  const accounts = usePolling<Account[]>(() => api.get("/api/accounts"), 15000);
-  const campaigns = usePolling<Campaign[]>(() => api.get("/api/campaigns"), 7000);
-  const batches = usePolling<Batch[]>(() => api.get("/api/campaigns/batches"), 10000);
+  const [overrides, setOverrides] = useState<Record<number, string>>({});
+  const accounts = usePolling<Account[]>(() => api.get("/api/accounts"), 30000);
+  const campaigns = usePolling<Campaign[]>(() => api.get("/api/campaigns"), 6000);
 
-  const refreshAll = () => {
-    campaigns.refresh();
-    batches.refresh();
-  };
+  // Optimistic status: reflect pause/resume/stop immediately while the API settles.
+  const list = useMemo(
+    () => (campaigns.data ?? []).map((c) => (overrides[c.id] ? { ...c, status: overrides[c.id] } : c)),
+    [campaigns.data, overrides],
+  );
+  const rows = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    let out = list.filter((c) => {
+      if (status !== "all" && c.status !== status) return false;
+      if (accountId !== "all" && c.account_id !== Number(accountId)) return false;
+      if (!q) return true;
+      return `${c.name} ${c.account_name} ${c.status}`.toLowerCase().includes(q);
+    });
+    out = [...out].sort((a, b) => {
+      if (sort === "name") return a.name.localeCompare(b.name);
+      if (sort === "volume") return b.sent_count + b.failed_count - (a.sent_count + a.failed_count);
+      if (sort === "next") {
+        const av = a.next_run_at ? new Date(a.next_run_at).getTime() : Infinity;
+        const bv = b.next_run_at ? new Date(b.next_run_at).getTime() : Infinity;
+        return av - bv;
+      }
+      return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+    });
+    return out;
+  }, [list, search, status, accountId, sort]);
 
-  const action = async (c: Campaign, verb: string) => {
+  const stats = useMemo(() => ({
+    total: list.length,
+    running: list.filter(isRunning).length,
+    paused: list.filter(isPaused).length,
+    failed: list.reduce((n, c) => n + c.failed_count, 0),
+    sent: list.reduce((n, c) => n + c.sent_count, 0),
+  }), [list]);
+
+  const act = async (c: Campaign, verb: "start" | "pause" | "resume" | "stop") => {
+    const optimistic = verb === "pause" ? "paused" : verb === "resume" || verb === "start" ? "running" : "stopped";
+    setOverrides((o) => ({ ...o, [c.id]: optimistic }));
     try {
       await api.post(`/api/campaigns/${c.id}/${verb}`);
-      notify("success", `Campaign ${verb === "stop" ? "stopped" : verb === "pause" ? "paused" : verb + "d"}`);
-      refreshAll();
+      notify("success", `${c.name} · ${verb === "stop" ? "stopped" : `${verb}ed`}`);
+      await campaigns.refresh();
     } catch (e) {
       notify("error", e instanceof Error ? e.message : "Action failed");
+    } finally {
+      setOverrides((o) => {
+        const next = { ...o };
+        delete next[c.id];
+        return next;
+      });
     }
-  };
-
-  const batchAction = async (batchId: string, verb: string) => {
-    try {
-      const res = await api.post<{ updated: number }>(`/api/campaigns/batch/${batchId}/${verb}`);
-      notify("success", `${res.updated} campaign(s) ${verb === "stop" ? "stopped" : verb + "d"}`);
-      refreshAll();
-    } catch (e) {
-      notify("error", e instanceof Error ? e.message : "Batch action failed");
-    }
-  };
-
-  const controlAll = async (verb: string) => {
-    try {
-      const res = await api.post<{ updated: number }>(`/api/campaigns/control/${verb}`);
-      notify("success", `${verb === "resume" ? "Resume" : verb[0].toUpperCase() + verb.slice(1)} all: ${res.updated} campaign(s)`);
-      refreshAll();
-    } catch (e) {
-      notify("error", e instanceof Error ? e.message : "Global control failed");
-    }
-  };
-
-  const bulkVerb = async (rows: Campaign[], verb: string) => {
-    try {
-      await Promise.all(rows.map((c) => api.post(`/api/campaigns/${c.id}/${verb}`).catch(() => null)));
-      notify("success", `${verb === "stop" ? "Stopped" : verb[0].toUpperCase() + verb.slice(1) + "d"} ${rows.length} campaign(s)`);
-      setSelected([]);
-      refreshAll();
-    } catch (e) {
-      notify("error", e instanceof Error ? e.message : "Bulk action failed");
-    }
-  };
-
-  const bulkDelete = async (rows: Campaign[]) => {
-    await Promise.all(rows.map((c) => api.del(`/api/campaigns/${c.id}`).catch(() => null)));
-    notify("success", `Deleted ${rows.length} campaign(s)`);
-    setSelected([]);
-    refreshAll();
   };
 
   const duplicate = async (c: Campaign) => {
     try {
       await api.post(`/api/campaigns/${c.id}/duplicate`);
       notify("success", "Campaign duplicated as draft");
-      refreshAll();
+      campaigns.refresh();
     } catch (e) {
       notify("error", e instanceof Error ? e.message : "Duplicate failed");
     }
   };
 
-  const remove = async (c: Campaign) => {
+  const bulk = async (verb: "pause" | "resume" | "stop") => {
+    if (!selected.length) return;
+    setBusy(true);
     try {
-      await api.del(`/api/campaigns/${c.id}`);
-      notify("success", "Campaign deleted");
+      await Promise.all(selected.map((c) => api.post(`/api/campaigns/${c.id}/${verb}`).catch(() => null)));
+      notify("success", `${verb[0].toUpperCase() + verb.slice(1)} · ${selected.length} campaign(s)`);
+      setSelected([]);
+      campaigns.refresh();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async (items: Campaign[]) => {
+    try {
+      await Promise.all(items.map((c) => api.del(`/api/campaigns/${c.id}`).catch(() => null)));
+      notify("success", `Deleted ${items.length} campaign(s)`);
       setToDelete(null);
-      refreshAll();
+      setSelected([]);
+      campaigns.refresh();
     } catch (e) {
       notify("error", e instanceof Error ? e.message : "Delete failed");
     }
   };
 
-  const all = campaigns.data ?? [];
-  const filtered = useMemo(() => {
-    const list = all.filter((c) => {
-      const hay = `${c.name} ${c.account_name}`.toLowerCase();
-      if (search && !hay.includes(search.toLowerCase())) return false;
-      if (statusFilter !== "all" && c.status !== statusFilter) return false;
-      if (accountFilter !== "all" && c.account_id !== Number(accountFilter)) return false;
-      return true;
-    });
-    const sorted = [...list];
-    if (sortBy === "name") sorted.sort((a, b) => a.name.localeCompare(b.name));
-    else if (sortBy === "sent") sorted.sort((a, b) => b.sent_count - a.sent_count);
-    else sorted.sort((a, b) => b.id - a.id);
-    return sorted;
-  }, [all, search, statusFilter, accountFilter, sortBy]);
-
-  const running = all.filter((c) => c.status === "running").length;
-  const paused = all.filter((c) => c.status === "paused").length;
-  const drafts = all.filter((c) => c.status === "draft" || c.status === "stopped").length;
-  const totalSent = all.reduce((s, c) => s + c.sent_count, 0);
-  const totalFailed = all.reduce((s, c) => s + c.failed_count, 0);
-
-  const columns = useMemo<ColumnDef<Campaign, any>[]>(
-    () => [
-      {
-        accessorKey: "name",
-        header: "Campaign",
-        cell: ({ row }) => (
-          <div className="min-w-0">
-            <p className="truncate font-medium">{row.original.name}</p>
-            <p className="truncate text-xs text-muted-foreground">{row.original.account_name}{row.original.batch_id ? " · global" : ""}</p>
+  const columns = useMemo<ColumnDef<Campaign, any>[]>(() => [
+    {
+      accessorKey: "name",
+      header: "Campaign",
+      cell: ({ row }) => (
+        <div className="min-w-0">
+          <p className="truncate font-medium">{row.original.name}</p>
+          <p className="mono truncate text-[11px] text-muted-foreground">{row.original.account_name}</p>
+        </div>
+      ),
+    },
+    { accessorKey: "status", header: "Status", cell: ({ row }) => <StatusBadge status={row.original.status} /> },
+    {
+      accessorKey: "sent_count",
+      header: "Delivered",
+      cell: ({ row }) => {
+        const c = row.original;
+        const total = c.sent_count + c.failed_count;
+        const rate = total ? Math.round((c.sent_count / total) * 100) : 100;
+        return (
+          <div className="w-32">
+            <div className="flex justify-between text-[11px] text-muted-foreground">
+              <span className="tabular text-foreground">{c.sent_count}</span>
+              <span className="tabular">{rate}%</span>
+            </div>
+            <Progress className="mt-1" value={rate} tone={rate >= 90 ? "success" : rate >= 60 ? "accent" : "destructive"} />
           </div>
-        ),
+        );
       },
-      { accessorKey: "status", header: "Status", cell: ({ row }) => <StatusBadge status={row.original.status} /> },
-      { accessorKey: "sent_count", header: "Sent", cell: ({ row }) => <span className="text-emerald-600 dark:text-emerald-400">{row.original.sent_count}</span> },
-      { accessorKey: "failed_count", header: "Failed", cell: ({ row }) => <span className="text-rose-600 dark:text-rose-400">{row.original.failed_count}</span> },
-      { accessorKey: "sent_today", header: "Today", cell: ({ row }) => <span>{row.original.sent_today}/{row.original.daily_limit}</span> },
-      { accessorKey: "next_run_at", header: "Next run", cell: ({ row }) => <span className="text-muted-foreground">{fmtNextRun(row.original.next_run_at)}</span> },
-      {
-        id: "actions",
-        header: "",
-        enableSorting: false,
-        cell: ({ row }) => (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon" aria-label="Campaign actions"><MoreHorizontal className="h-4 w-4" /></Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem onSelect={() => setDetail(row.original)}>Details</DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => setEditor(row.original)}>Edit</DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => duplicate(row.original)}>Duplicate</DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem className="text-rose-600 focus:text-rose-600" onSelect={() => setToDelete(row.original)}>Delete</DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        ),
-      },
-    ],
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [],
-  );
-
-  if (!campaigns.data) {
-    return <div className="flex h-72 items-center justify-center text-primary"><Spinner className="h-6 w-6" /></div>;
-  }
+    },
+    { accessorKey: "group_count", header: "Audience", cell: ({ row }) => <span className="tabular text-muted-foreground">{row.original.group_count} groups · {row.original.message_count} msgs</span> },
+    { accessorKey: "next_run_at", header: "Next run", cell: ({ row }) => <span className="text-[12px] text-muted-foreground">{fmtNextRun(row.original.next_run_at)}</span> },
+    {
+      id: "actions",
+      header: "",
+      enableSorting: false,
+      cell: ({ row }) => <RowMenu campaign={row.original} onView={() => setDetail(row.original)} onAct={act} onDuplicate={duplicate} onDelete={() => setToDelete([row.original])} />,
+    },
+  ], []);
 
   return (
     <div className="space-y-6">
       <PageHeader
+        eyebrow="Sequences"
         title="Campaigns"
-        description="Create, schedule and monitor campaigns across every account."
+        description="Design multi-message sequences, target the right audiences and run them on a rate-limit-safe schedule."
         icon={<Send className="h-5 w-5" />}
-        actions={
-          <>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button variant="outline">
-                  <Pause className="h-4 w-4" /> Batch controls
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuLabel>Apply to every campaign</DropdownMenuLabel>
-                <DropdownMenuItem onSelect={() => controlAll("resume")}>
-                  <Play className="h-4 w-4" /> Resume all
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => controlAll("pause")}>
-                  <Pause className="h-4 w-4" /> Pause all
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem className="text-rose-600 focus:text-rose-600" onSelect={() => controlAll("stop")}>
-                  <Square className="h-4 w-4" /> Stop all
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-            <Button variant="outline" onClick={() => setTemplatesOpen(true)}><Bookmark className="h-4 w-4" /> Templates</Button>
-            <Button variant="outline" onClick={() => setGlobalOpen(true)} disabled={!accounts.data?.length}><Sparkles className="h-4 w-4" /> Global</Button>
-            <Button onClick={() => setEditor("new")} disabled={!accounts.data?.length}><Plus className="h-4 w-4" /> New campaign</Button>
-          </>
-        }
+        actions={<>
+          <Button variant="outline" onClick={() => downloadCsv("campaigns.csv", rows as unknown as Record<string, unknown>[])} disabled={!rows.length}>
+            <Download className="h-4 w-4" /> Export
+          </Button>
+          <Button onClick={() => navigate("/campaigns/new")}><Plus className="h-4 w-4" /> New campaign</Button>
+        </>}
       />
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-5">
-        <StatCard label="Active" value={running} tone="success" icon={<Play className="h-4 w-4" />} animate />
-        <StatCard label="Paused" value={paused} tone="warning" icon={<Pause className="h-4 w-4" />} animate />
-        <StatCard label="Draft / stopped" value={drafts} icon={<Square className="h-4 w-4" />} animate />
-        <StatCard label="Total sent" value={totalSent} tone="primary" animate />
-        <StatCard label="Total failed" value={totalFailed} tone={totalFailed ? "danger" : "default"} animate />
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <StatCard label="Campaigns" value={stats.total} icon={<Send className="h-4 w-4" />} tone="primary" animate />
+        <StatCard label="Running" value={stats.running} icon={<Play className="h-4 w-4" />} tone="success" hint={`${stats.paused} paused`} animate />
+        <StatCard label="Messages sent" value={stats.sent} icon={<Sparkles className="h-4 w-4" />} animate />
+        <StatCard label="Failures" value={stats.failed} icon={<TriangleAlert className="h-4 w-4" />} tone={stats.failed ? "danger" : "default"} animate />
       </div>
 
-      {(batches.data ?? []).length > 0 && (
-        <Card>
-          <CardContent className="space-y-2 pt-5">
-            <div className="mb-1 flex items-center justify-between">
-              <p className="text-sm font-semibold">Global campaigns</p>
-              <span className="text-xs text-muted-foreground">Control every account in a batch</span>
-            </div>
-            {(batches.data ?? []).map((b) => (
-              <div key={b.batch_id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-muted/30 p-3 text-sm">
-                <div className="min-w-0">
-                  <p className="truncate font-medium">{b.name}</p>
-                  <p className="text-xs text-muted-foreground">{b.total} accounts · {b.running} running · {b.paused} paused · {b.draft} draft</p>
-                </div>
-                <div className="flex gap-1.5">
-                  <Button size="sm" variant="outline" onClick={() => batchAction(b.batch_id, "start")}>Start all</Button>
-                  <Button size="sm" variant="outline" onClick={() => batchAction(b.batch_id, "pause")}>Pause all</Button>
-                  <Button size="sm" variant="outline" onClick={() => batchAction(b.batch_id, "stop")}>Stop all</Button>
-                </div>
-              </div>
-            ))}
-          </CardContent>
-        </Card>
-      )}
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative min-w-[200px] flex-1 sm:max-w-xs">
+          <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search campaigns…" className="pl-3" aria-label="Search campaigns" />
+        </div>
+        <Select value={status} onChange={(e) => setStatus(e.target.value)} className="w-36" aria-label="Filter by status">
+          <option value="all">All statuses</option>
+          <option value="running">Running</option>
+          <option value="paused">Paused</option>
+          <option value="draft">Draft</option>
+          <option value="stopped">Stopped</option>
+          <option value="completed">Completed</option>
+        </Select>
+        <Select value={accountId} onChange={(e) => setAccountId(e.target.value)} className="w-44" aria-label="Filter by account">
+          <option value="all">All accounts</option>
+          {(accounts.data ?? []).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+        </Select>
+        <Select value={sort} onChange={(e) => setSort(e.target.value)} className="w-40" aria-label="Sort campaigns">
+          <option value="recent">Newest first</option>
+          <option value="next">Next to run</option>
+          <option value="volume">Most delivered</option>
+          <option value="name">Name A–Z</option>
+        </Select>
 
-      <Card>
-        <CardContent className="space-y-4 pt-5">
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative min-w-[200px] flex-1 sm:max-w-xs">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-              <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search campaigns…" className="pl-9" />
-            </div>
-            <Select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="w-36">
-              <option value="all">All statuses</option>
-              <option value="running">Running</option>
-              <option value="paused">Paused</option>
-              <option value="draft">Draft</option>
-              <option value="stopped">Stopped</option>
-            </Select>
-            <Select value={accountFilter} onChange={(e) => setAccountFilter(e.target.value)} className="w-44">
-              <option value="all">All accounts</option>
-              {(accounts.data ?? []).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-            </Select>
-            <Select value={sortBy} onChange={(e) => setSortBy(e.target.value)} className="w-36">
-              <option value="recent">Newest</option>
-              <option value="name">Name</option>
-              <option value="sent">Most sent</option>
-            </Select>
-            <div className="ml-auto flex items-center gap-1 rounded-lg border border-border p-0.5">
-              {[
-                { key: "cards" as const, icon: LayoutGrid, label: "Cards" },
-                { key: "table" as const, icon: Table2, label: "Table" },
-                { key: "board" as const, icon: List, label: "Board" },
-              ].map((v) => (
-                <button
-                  key={v.key}
-                  onClick={() => setView(v.key)}
-                  title={v.label}
-                  className={`rounded-md p-1.5 ${view === v.key ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-accent"}`}
-                >
-                  <v.icon className="h-4 w-4" />
-                </button>
-              ))}
-            </div>
-            <Button variant="outline" size="sm" onClick={() => downloadCsv("campaigns.csv", filtered as unknown as Record<string, unknown>[])} disabled={!filtered.length}>
-              <Download className="h-4 w-4" /> Export
-            </Button>
+        <div className="ml-auto flex flex-wrap items-center gap-1">
+          {views.map((v) => (
+            <button
+              key={v.id}
+              onClick={() => { setStatus(v.status); setSearch(v.query); }}
+              className={`rounded-full border px-2.5 py-1 text-[11px] transition-colors ${status === v.status && search === v.query ? "border-primary/40 bg-primary-soft text-primary" : "border-border text-muted-foreground hover:bg-muted hover:text-foreground"}`}
+            >
+              {v.name}
+            </button>
+          ))}
+          <button
+            onClick={() => add({ name: `View ${views.length + 1}`, query: search, status })}
+            className="rounded-full border border-dashed border-border px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-muted"
+            title="Save current filters"
+          >
+            <Bookmark className="mr-1 inline h-3 w-3" /> Save view
+          </button>
+          <div className="ml-1 flex rounded-[10px] border border-border bg-muted/50 p-0.5">
+            <button onClick={() => setView("grid")} className={`rounded-md p-1.5 ${view === "grid" ? "bg-card text-foreground shadow-panel" : "text-muted-foreground"}`} aria-label="Grid view"><LayoutGrid className="h-3.5 w-3.5" /></button>
+            <button onClick={() => setView("table")} className={`rounded-md p-1.5 ${view === "table" ? "bg-card text-foreground shadow-panel" : "text-muted-foreground"}`} aria-label="Table view"><List className="h-3.5 w-3.5" /></button>
           </div>
+        </div>
+      </div>
 
-          {all.length === 0 ? (
-            <EmptyState
-              icon={<Send className="h-5 w-5" />}
-              title="No campaigns yet"
-              description="Create a campaign, or use a global campaign to target all accounts at once."
-              action={<Button onClick={() => setEditor("new")}><Plus className="h-4 w-4" /> New campaign</Button>}
-            />
-          ) : filtered.length === 0 ? (
-            <EmptyState icon={<Search className="h-5 w-5" />} title="No campaigns match your filters" description="Adjust the search or status filter." />
-          ) : view === "table" ? (
-            <DataTable
-              columns={columns}
-              data={filtered}
-              searchPlaceholder="Search campaigns…"
-              hideSearch
-              pageSize={10}
-              getRowId={(c) => String(c.id)}
-              enableSelection
-              onSelectionChange={setSelected}
-              bulkActions={(rows) => (
-                <>
-                  <Button size="sm" variant="outline" onClick={() => bulkVerb(rows, "resume")}>
-                    <Play className="h-3.5 w-3.5" /> Resume
-                  </Button>
-                  <Button size="sm" variant="outline" onClick={() => bulkVerb(rows, "pause")}>
-                    <Pause className="h-3.5 w-3.5" /> Pause
-                  </Button>
-                  <Button size="sm" variant="outline" onClick={() => bulkVerb(rows, "stop")}>
-                    <Square className="h-3.5 w-3.5" /> Stop
-                  </Button>
-                  <Button size="sm" variant="destructive" onClick={() => setBulkToDelete(rows)}>
-                    Delete
-                  </Button>
-                </>
-              )}
-              emptyTitle="No campaigns"
-            />
-          ) : view === "board" ? (
-            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-              {(["draft", "running", "paused", "stopped"] as const).map((status) => (
-                <div key={status} className="space-y-2">
-                  <div className="flex items-center justify-between px-1">
-                    <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{status}</p>
-                    <Badge variant="muted">{filtered.filter((c) => c.status === status).length}</Badge>
+      {campaigns.loading && !campaigns.data ? (
+        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+          {Array.from({ length: 6 }).map((_, i) => (
+            <Card key={i}><CardContent className="space-y-3 p-5">
+              <Skeleton className="h-4 w-2/3" />
+              <Skeleton className="h-3 w-1/3" />
+              <div className="flex gap-2"><Skeleton className="h-5 w-16 rounded-full" /><Skeleton className="h-5 w-20 rounded-full" /></div>
+              <Skeleton className="h-2 w-full" />
+              <div className="flex justify-between"><Skeleton className="h-3 w-24" /><Skeleton className="h-8 w-20" /></div>
+            </CardContent></Card>
+          ))}
+        </div>
+      ) : rows.length === 0 ? (
+        <EmptyState
+          icon={<Send className="h-5 w-5" />}
+          title={list.length ? "No campaigns match these filters" : "No campaigns yet"}
+          description={list.length ? "Try clearing the search or status filter." : "Build a sequence, pick an audience and launch when you are ready."}
+          action={<Button onClick={() => navigate("/campaigns/new")}><Plus className="h-4 w-4" /> New campaign</Button>}
+        />
+      ) : view === "grid" ? (
+        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+          {rows.map((c) => {
+            const total = c.sent_count + c.failed_count;
+            const rate = total ? Math.round((c.sent_count / total) * 100) : 100;
+            return (
+              <Card key={c.id} className="group relative overflow-hidden transition-shadow hover:shadow-lift">
+                <span className={`absolute inset-x-0 top-0 h-0.5 ${isRunning(c) ? "bg-success" : isPaused(c) ? "bg-warning" : c.status === "stopped" ? "bg-destructive" : "bg-border"}`} />
+                <CardContent className="p-5">
+                  <div className="flex items-start justify-between gap-2">
+                    <button onClick={() => setDetail(c)} className="min-w-0 text-left">
+                      <p className="truncate font-display text-[15px] font-semibold group-hover:text-primary">{c.name}</p>
+                      <p className="mono mt-0.5 truncate text-[11px] text-muted-foreground">{c.account_name}</p>
+                    </button>
+                    <RowMenu campaign={c} onView={() => setDetail(c)} onAct={act} onDuplicate={duplicate} onDelete={() => setToDelete([c])} />
                   </div>
-                  <div className="min-h-24 space-y-2 rounded-xl border border-dashed border-border p-2">
-                    {filtered.filter((c) => c.status === status).map((c) => (
-                      <button key={c.id} onClick={() => setDetail(c)} className="w-full rounded-lg border border-border bg-card p-3 text-left shadow-xs transition hover:border-primary/40 hover:shadow-sm">
-                        <p className="truncate text-sm font-medium">{c.name}</p>
-                        <p className="truncate text-xs text-muted-foreground">{c.account_name}</p>
-                        <div className="mt-2 flex items-center justify-between text-[11px] text-muted-foreground">
-                          <span>{c.sent_today}/{c.daily_limit} today</span>
-                          <span>{c.sent_count} sent</span>
-                        </div>
-                        <Progress className="mt-1.5 h-1" value={c.daily_limit ? (c.sent_today / c.daily_limit) * 100 : 0} />
-                      </button>
-                    ))}
-                    {filtered.filter((c) => c.status === status).length === 0 && <p className="py-4 text-center text-xs text-muted-foreground">Empty</p>}
+
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                    <StatusBadge status={c.status} />
+                    <Badge variant="muted">{c.group_count} groups</Badge>
+                    <Badge variant="muted">{c.message_count} msgs</Badge>
+                    {c.scheduled_start_at && new Date(c.scheduled_start_at) > new Date() && (
+                      <Badge variant="info"><CalendarClock className="h-3 w-3" /> {fmtRelative(c.scheduled_start_at)}</Badge>
+                    )}
                   </div>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <div className="grid gap-4 lg:grid-cols-2 2xl:grid-cols-3">
-              {filtered.map((c) => (
-                <CampaignCard
-                  key={c.id}
-                  campaign={c}
-                  onAction={action}
-                  onOpen={() => setDetail(c)}
-                  onEdit={() => setEditor(c)}
-                  onDuplicate={() => duplicate(c)}
-                  onDelete={() => setToDelete(c)}
-                />
-              ))}
-            </div>
+
+                  <div className="mt-4">
+                    <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                      <span>{c.sent_count} delivered · {c.failed_count} failed</span>
+                      <span className="tabular">{rate}%</span>
+                    </div>
+                    <Progress className="mt-1.5" value={rate} tone={rate >= 90 ? "success" : rate >= 60 ? "accent" : "destructive"} />
+                  </div>
+
+                  <div className="mt-4 flex items-center justify-between border-t border-border/70 pt-3">
+                    <span className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                      <Timer className="h-3.5 w-3.5" /> {isRunning(c) ? `Next ${fmtNextRun(c.next_run_at)}` : `${c.min_interval_seconds}–${c.max_interval_seconds}s cadence`}
+                    </span>
+                    <div className="flex gap-1.5">
+                      {isRunning(c) ? (
+                        <Button size="sm" variant="outline" onClick={() => act(c, "pause")}><Pause className="h-3.5 w-3.5" /> Pause</Button>
+                      ) : c.status === "stopped" || c.status === "completed" ? (
+                        <Button size="sm" variant="outline" onClick={() => act(c, "start")}><Play className="h-3.5 w-3.5" /> Start</Button>
+                      ) : (
+                        <Button size="sm" onClick={() => act(c, "resume")}><Play className="h-3.5 w-3.5" /> {isPaused(c) ? "Resume" : "Run"}</Button>
+                      )}
+                      <Button size="sm" variant="ghost" onClick={() => setDetail(c)}>Details</Button>
+                    </div>
+                  </div>
+                </CardContent>
+              </Card>
+            );
+          })}
+        </div>
+      ) : (
+        <DataTable
+          columns={columns}
+          data={rows}
+          hideSearch
+          pageSize={12}
+          getRowId={(c) => String(c.id)}
+          enableSelection
+          onSelectionChange={setSelected}
+          initialSorting={[{ id: "next_run_at", desc: false }]}
+          bulkActions={() => (
+            <>
+              <Button size="sm" variant="outline" disabled={busy} onClick={() => bulk("pause")}><Pause className="h-3.5 w-3.5" /> Pause</Button>
+              <Button size="sm" variant="outline" disabled={busy} onClick={() => bulk("resume")}><Play className="h-3.5 w-3.5" /> Resume</Button>
+              <Button size="sm" variant="outline" disabled={busy} onClick={() => bulk("stop")}><Square className="h-3.5 w-3.5" /> Stop</Button>
+              <Button size="sm" variant="destructive" disabled={busy} onClick={() => setToDelete(selected)}><Trash2 className="h-3.5 w-3.5" /> Delete</Button>
+            </>
           )}
-        </CardContent>
-      </Card>
+          emptyTitle="No campaigns match"
+          onRowClick={(c) => setDetail(c)}
+        />
+      )}
 
-      {editor && (
-        <CampaignEditor
-          accounts={accounts.data ?? []}
-          campaign={editor === "new" ? null : editor}
-          onClose={() => setEditor(null)}
-          onSaved={() => {
-            setEditor(null);
-            refreshAll();
-          }}
-          notify={notify}
-        />
-      )}
-      {globalOpen && (
-        <GlobalCampaignModal
-          accounts={accounts.data ?? []}
-          onClose={() => setGlobalOpen(false)}
-          onSaved={() => {
-            setGlobalOpen(false);
-            refreshAll();
-          }}
-          notify={notify}
-        />
-      )}
-      {templatesOpen && (
-        <TemplatesSheet
-          open={templatesOpen}
-          onOpenChange={setTemplatesOpen}
-          accounts={accounts.data ?? []}
-          onUsed={refreshAll}
-          notify={notify}
-        />
-      )}
-      {detail && (
-        <CampaignDetailSheet
-          campaign={detail}
-          onClose={() => setDetail(null)}
-          onChanged={refreshAll}
-          onEdit={(c) => { setDetail(null); setEditor(c); }}
-          onDelete={(c) => { setDetail(null); setToDelete(c); }}
-          notify={notify}
-        />
-      )}
+      <CampaignDrawer campaign={detail} onClose={() => setDetail(null)} onChanged={() => campaigns.refresh()} />
+
       <ConfirmDialog
         open={!!toDelete}
-        title="Delete campaign"
-        message={`Delete "${toDelete?.name}"? Scheduled jobs for it will be cancelled.`}
+        title="Delete campaigns"
+        message={`Delete ${toDelete?.length ?? 0} campaign(s)? Messages and audience groups are kept; delivery history is removed.`}
         confirmLabel="Delete"
         onConfirm={() => toDelete && remove(toDelete)}
         onCancel={() => setToDelete(null)}
-      />
-      <ConfirmDialog
-        open={!!bulkToDelete}
-        title="Delete selected campaigns"
-        message={`Delete ${bulkToDelete?.length ?? 0} campaign(s)? Scheduled jobs will be cancelled.`}
-        confirmLabel="Delete all"
-        onConfirm={() => bulkToDelete && bulkDelete(bulkToDelete).then(() => setBulkToDelete(null))}
-        onCancel={() => setBulkToDelete(null)}
       />
     </div>
   );
 }
 
-function CampaignCard({
-  campaign: c,
-  onAction,
-  onOpen,
-  onEdit,
+function RowMenu({
+  campaign,
+  onView,
+  onAct,
   onDuplicate,
   onDelete,
 }: {
   campaign: Campaign;
-  onAction: (c: Campaign, verb: string) => void;
-  onOpen: () => void;
-  onEdit: () => void;
-  onDuplicate: () => void;
+  onView: () => void;
+  onAct: (c: Campaign, verb: "start" | "pause" | "resume" | "stop") => void;
+  onDuplicate: (c: Campaign) => void;
   onDelete: () => void;
 }) {
-  const error = categorizeError(c.last_error);
   return (
-    <Card className="flex flex-col p-5">
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <button onClick={onOpen} className="truncate text-left font-semibold hover:underline">{c.name}</button>
-            {c.batch_id && <Badge variant="default">Global</Badge>}
-          </div>
-          <p className="truncate text-xs text-muted-foreground">{c.account_name}</p>
-        </div>
-        <StatusBadge status={c.status} />
-      </div>
-
-      <div className="mt-3">
-        <div className="mb-1 flex justify-between text-xs text-muted-foreground">
-          <span>{c.sent_today} / {c.daily_limit} sent today</span>
-          <span>{fmtNextRun(c.next_run_at)}</span>
-        </div>
-        <Progress value={c.daily_limit ? (c.sent_today / c.daily_limit) * 100 : 0} />
-      </div>
-
-      <div className="mt-3 grid grid-cols-4 gap-1.5 text-center text-xs">
-        <div className="flex flex-col items-center rounded-lg bg-muted/50 py-1.5"><p className="font-semibold">{c.sent_count}</p><p className="text-muted-foreground">sent</p></div>
-        <div className="flex flex-col items-center rounded-lg bg-muted/50 py-1.5"><p className="font-semibold">{c.failed_count}</p><p className="text-muted-foreground">failed</p></div>
-        <div className="flex flex-col items-center rounded-lg bg-muted/50 py-1.5"><p className="font-semibold">{c.message_count}</p><p className="text-muted-foreground">msgs</p></div>
-        <div className="flex flex-col items-center rounded-lg bg-muted/50 py-1.5"><p className="font-semibold">{c.group_count}</p><p className="text-muted-foreground">groups</p></div>
-      </div>
-
-      <p className="mt-2 text-[11px] text-muted-foreground">{c.min_interval_seconds}–{c.max_interval_seconds}s · {c.operating_hours_start}–{c.operating_hours_end} · {c.timezone}</p>
-      {(c.scheduled_start_at || c.max_sends_per_target > 0) && (
-        <div className="mt-1 flex flex-wrap items-center gap-1.5">
-          {c.scheduled_start_at && <Badge variant="info">Starts {fmtNextRun(c.scheduled_start_at)}</Badge>}
-          {c.max_sends_per_target > 0 && (
-            <Badge variant="muted">{c.sent_count}/{c.max_sends_per_target * c.group_count} of quota</Badge>
-          )}
-          {c.completed_at && <Badge variant="success">Completed</Badge>}
-        </div>
-      )}
-      {c.last_error && (
-        <p className="mt-1 truncate text-xs text-amber-600 dark:text-amber-400" title={c.last_error}>{error.label}: {c.last_error}</p>
-      )}
-
-      <div className="mt-3 flex flex-wrap items-center gap-1.5">
-        {c.status !== "running" ? (
-          <Button size="sm" onClick={() => onAction(c, c.status === "paused" ? "resume" : "start")}>
-            <Play className="h-3.5 w-3.5" /> {c.status === "paused" ? "Resume" : "Start"}
-          </Button>
-        ) : (
-          <Button size="sm" variant="outline" onClick={() => onAction(c, "pause")}><Pause className="h-3.5 w-3.5" /> Pause</Button>
-        )}
-        <Button size="sm" variant="ghost" onClick={onOpen}>Details</Button>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button size="sm" variant="ghost" className="ml-auto" aria-label="More actions"><MoreHorizontal className="h-4 w-4" /></Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuLabel>Manage</DropdownMenuLabel>
-            <DropdownMenuItem onSelect={onEdit}>Edit</DropdownMenuItem>
-            <DropdownMenuItem onSelect={onDuplicate}>Duplicate</DropdownMenuItem>
-            {c.status === "running" && <DropdownMenuItem onSelect={() => onAction(c, "stop")}>Stop</DropdownMenuItem>}
-            <DropdownMenuSeparator />
-            <DropdownMenuItem className="text-rose-600 focus:text-rose-600" onSelect={onDelete}>Delete</DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </div>
-    </Card>
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="ghost" size="icon-sm" aria-label={`Actions for ${campaign.name}`} onClick={(e) => e.stopPropagation()}>
+          <MoreHorizontal className="h-4 w-4" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        <DropdownMenuLabel>Campaign</DropdownMenuLabel>
+        <DropdownMenuItem onSelect={onView}><SlidersHorizontal className="h-4 w-4" /> Open details</DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => onAct(campaign, "start")}><Play className="h-4 w-4" /> Start</DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => onAct(campaign, "pause")}><Pause className="h-4 w-4" /> Pause</DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => onAct(campaign, "resume")}><Play className="h-4 w-4" /> Resume</DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => onAct(campaign, "stop")}><Square className="h-4 w-4" /> Stop</DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={() => onDuplicate(campaign)}><Copy className="h-4 w-4" /> Duplicate</DropdownMenuItem>
+        <DropdownMenuItem className="text-destructive focus:text-destructive" onSelect={onDelete}><Trash2 className="h-4 w-4" /> Delete</DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
