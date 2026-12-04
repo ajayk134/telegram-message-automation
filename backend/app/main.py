@@ -111,6 +111,8 @@ if os.path.isdir(FRONTEND_DIST):
 
     @app.get("/{full_path:path}")
     async def spa(full_path: str):
+        if full_path.startswith("api/"):
+            return JSONResponse(status_code=404, content={"detail": "Not found"})
         candidate = os.path.join(FRONTEND_DIST, full_path)
         if full_path and os.path.isfile(candidate):
             return FileResponse(candidate)
